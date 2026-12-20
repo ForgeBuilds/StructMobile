@@ -18,7 +18,7 @@ import { fetchCloudUsage, pushCloudUsage } from "./lib/cloudUsage";
 import AgentRelay from "./components/AgentRelay";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
-import { openExternal, tapHaptic } from "./tools/native";
+import { tapHaptic } from "./tools/native";
 import ScrambledText from '../src/component/ScrambledText';
 
 import {
@@ -107,15 +107,6 @@ function MessageActions({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
-  const feedback = (kind: "good" | "bad") => {
-    tapHaptic(8);
-    void openExternal(
-      `mailto:madhusudhant207@gmail.com?subject=${encodeURIComponent(
-        "Struct Feedback",
-      )}&body=${encodeURIComponent(`Feedback: ${kind}`)}`,
-    );
-  };
-
   const action =
     "flex h-7 w-7 items-center justify-center rounded-md text-faint transition active:bg-panel";
   return (
@@ -150,10 +141,6 @@ function MessageActions({
         >
           <IoThumbsDownSharp size={13} />
         </button>
-          className={action}
-        >
-          <IoThumbsDownSharp size={13} />
-        </button>
         <button
           type="button"
           onClick={() => setShowInfo((value) => !value)}
@@ -179,9 +166,11 @@ function MessageActions({
 function MessageRow({
   message,
   showActions = false,
+  onFeedback,
 }: {
   message: ChatMessage;
   showActions?: boolean;
+  onFeedback: (id: string, value: "up" | "down") => void;
 }) {
   if (message.role === "user") {
     return (
@@ -244,7 +233,7 @@ function MessageRow({
           <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle" />
         )}
         {showActions && !message.streaming && message.content.trim().length > 0 && (
-          <MessageActions message={message} />
+          <MessageActions message={message} onFeedback={onFeedback} />
         )}
       </div>
     );
@@ -254,7 +243,10 @@ function MessageRow({
 
 const MemoMessageRow = memo(MessageRow);
 
-function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
+function renderMessageGroups(
+  messages: ChatMessage[],
+  onFeedback: (id: string, value: "up" | "down") => void,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   // Correlate tool results with the args the assistant asked for.
   const toolArgs = new Map<string, Record<string, unknown>>();
@@ -311,7 +303,12 @@ function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
       );
     } else {
       nodes.push(
-        <MemoMessageRow key={message.id} message={message} showActions={i === lastAssistantIndex} />,
+        <MemoMessageRow
+          key={message.id}
+          message={message}
+          showActions={i === lastAssistantIndex}
+          onFeedback={onFeedback}
+        />,
       );
       i += 1;
     }
@@ -355,6 +352,16 @@ export default function App() {
     );
   };
   const [busy, setBusy] = useState(false);
+  const setMessageFeedback = (id: string, value: "up" | "down") => {
+    tapHaptic(8);
+    setMessages((prev) =>
+      prev.map((message) =>
+        message.id === id
+          ? { ...message, feedback: message.feedback === value ? undefined : value }
+          : message,
+      ),
+    );
+  };
   // Adopt the durable Rust copy once the native store answers.
   useEffect(() => {
     void hydrateFromRust().then((found) => {
@@ -1077,7 +1084,7 @@ export default function App() {
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-2">
-            {renderMessageGroups(messages)}
+            {renderMessageGroups(messages, setMessageFeedback)}
             {busy && (
               <div className="px-1 text-[12px]">
                 <ThinkingIndicator words={["Thinking", "Planning", "Working"]} />

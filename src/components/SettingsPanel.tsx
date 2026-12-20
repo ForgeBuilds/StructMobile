@@ -1233,6 +1233,28 @@ export default function SettingsPanel({
                     />
                   </div>
                 </Group>
+                <Group title="Feedback">
+                  {(() => {
+                    let up = 0;
+                    let down = 0;
+                    for (const session of loadSessions()) {
+                      for (const message of session.messages) {
+                        if (message.feedback === "up") up += 1;
+                        else if (message.feedback === "down") down += 1;
+                      }
+                    }
+                    return (
+                      <>
+                        <Row title="Helpful replies" description="Rated with the thumbs up.">
+                          <span className="text-[12px] font-medium tabular-nums text-success">{up}</span>
+                        </Row>
+                        <Row title="Unhelpful replies" description="Rated with the thumbs down.">
+                          <span className="text-[12px] font-medium tabular-nums text-danger">{down}</span>
+                        </Row>
+                      </>
+                    );
+                  })()}
+                </Group>
                 <Group title="Recent">
                   {usage.recent.length === 0 ? (
                     <Row title="Nothing recorded yet" description="Send a message to start tracking usage." />

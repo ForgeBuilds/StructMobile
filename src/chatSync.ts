@@ -75,6 +75,7 @@ export function toDesktopMessage(message: ChatMessage): DesktopMessage {
     ...(message.toolName ? { toolName: message.toolName } : {}),
     ...(message.ok !== undefined ? { ok: message.ok } : {}),
     ...(message.denied !== undefined ? { denied: message.denied } : {}),
+    ...(message.feedback ? { feedback: message.feedback } : {}),
     ...(message.model ? { model: message.model } : {}),
     ...(message.provider ? { provider: message.provider } : {}),
     ...(message.usage ? { usage: message.usage } : {}),
@@ -143,6 +144,10 @@ export function fromDesktopMessage(
           ? !/^(error|failed|exception)\b/i.test(rawContent.trim())
           : undefined,
     denied: typeof message.denied === "boolean" ? message.denied : undefined,
+    feedback:
+      message.feedback === "up" || message.feedback === "down"
+        ? message.feedback
+        : undefined,
     model: typeof message.model === "string" ? message.model : undefined,
     provider: typeof message.provider === "string" ? message.provider : undefined,
     usage:
