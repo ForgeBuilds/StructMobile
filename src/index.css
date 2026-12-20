@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+/* Theme tokens: components use Tailwind utilities (bg-app, text-ink, …) and
+   these variables flip with the system appearance. */
+:root {
+  color-scheme: dark;
+  --app-bg: #000000;
+  --app-panel: #0b0b0b;
+  --app-elevated: #151515;
+  --app-active: #202020;
+  --app-border: rgba(255, 255, 255, 0.1);
+  --app-border-strong: rgba(255, 255, 255, 0.18);
+  --app-ink: #ededed;
+  --app-secondary: #b4b4b4;
+  --app-muted: #8a8a8a;
+  --app-faint: #6b6b6b;
+  --app-accent: #4c8dff;
+  --app-accent-soft: rgba(76, 141, 255, 0.16);
+  --app-on-accent: #ffffff;
+  --app-danger: #f87171;
+  --app-success: #34d399;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --app-bg: #ececec;
+    --app-panel: #e3e3e3;
+    --app-elevated: #dbdbdb;
+    --app-active: #d2d2d2;
+    --app-border: rgba(0, 0, 0, 0.1);
+    --app-border-strong: rgba(0, 0, 0, 0.18);
+    --app-ink: #1a1a1a;
+    --app-secondary: #4d4d4d;
+    --app-muted: #6a6a6a;
+    --app-faint: #858585;
+    --app-accent: #2f6fe0;
+    --app-accent-soft: rgba(47, 111, 224, 0.14);
+    --app-on-accent: #ffffff;
+    --app-danger: #b91c1c;
+    --app-success: #15803d;
+  }
+}
+
+@theme inline {
+  --color-app: var(--app-bg);
+  --color-panel: var(--app-panel);
+  --color-elevated: var(--app-elevated);
+  --color-active: var(--app-active);
+  --color-line: var(--app-border);
+  --color-line-strong: var(--app-border-strong);
+  --color-ink: var(--app-ink);
+  --color-secondary: var(--app-secondary);
+  --color-muted: var(--app-muted);
+  --color-faint: var(--app-faint);
+  --color-accent: var(--app-accent);
+  --color-accent-soft: var(--app-accent-soft);
+  --color-on-accent: var(--app-on-accent);
+  --color-danger: var(--app-danger);
+  --color-success: var(--app-success);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--app-bg);
+  color: var(--app-ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+/* Thin, theme-aware scrollbars inside scroll areas. */
+.scroll-area {
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-border-strong) transparent;
+}
+.scroll-area::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scroll-area::-webkit-scrollbar-thumb {
+  background: var(--app-border-strong);
+  border-radius: 9999px;
+}
+.scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Mobile safe areas (notch / home indicator). */
+.safe-top {
+  padding-top: max(env(safe-area-inset-top), 0.5rem);
+}
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+}
