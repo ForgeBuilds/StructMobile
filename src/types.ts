@@ -14,6 +14,8 @@ export interface ChatMessage {
   id: string;
   role: Role;
   content: string;
+  /** Files the user attached (images inline, text/PDF extracted, video frame). */
+  attachments?: FileAttachment[];
   /** Assistant-native tool invocations. */
   toolCalls?: ToolCall[];
   /** Tool-result correlation id when role is "tool". */
@@ -23,6 +25,10 @@ export interface ChatMessage {
   ok?: boolean;
   /** True while the assistant text is still streaming. */
   streaming?: boolean;
+  /** Model that produced this reply (for the info row). */
+  model?: string;
+  /** Token usage for this reply (for the info row). */
+  usage?: { input: number; output: number };
 }
 
 export interface ProviderSettings {
@@ -30,13 +36,38 @@ export interface ProviderSettings {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** Hide the key field and send no Authorization header (local servers). */
+  keyOptional: boolean;
   systemPrompt: string;
   temperature: number;
   /** Ask before every tool call (mobile OS actions are sensitive). */
   askBeforeTools: boolean;
 }
 
-export type ToolCategory = "device" | "communication" | "network" | "app";
+export type ToolCategory = "device" | "communication" | "network" | "app" | "swarm";
+
+/** One conversation in the history sidebar. */
+export interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  updatedAt: number;
+  createdAt?: number;
+  /** Provider/model snapshot shown under the chat title. */
+  settings?: { provider?: string; model?: string };
+}
+
+/** One attached file, already reduced to something a model can read. */
+export interface FileAttachment {
+  name: string;
+  mime: string;
+  size: number;
+  kind: "image" | "text" | "pdf" | "video" | "other";
+  /** Data URL for images / video frames, extracted text for text/PDF. */
+  data: string;
+  /** Human-readable limitation, e.g. "first frame only". */
+  note?: string;
+}
 
 export interface ToolSpec {
   name: string;

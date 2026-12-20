@@ -1,15 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { runAgent, uid } from "./agent";
-import { loadSettings, loadSessions, saveSessions, saveSettings, type MobileSession } from "./store";
+import { loadSessions, loadSettings, saveSessions, saveSettings, type MobileSession } from "./store";
 import { PROVIDERS } from "./providers";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
-import type { ChatMessage, ProviderSettings, ToolCall } from "./types";
+import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
+import { toAttachment } from "./attachments";
 import ApprovalSheet from "./components/ApprovalSheet";
 import AskUserSheet, { type UserQuestion } from "./components/AskUserSheet";
-import SettingsSheet from "./components/SettingsSheet";
+import SettingsPanel from "./components/SettingsPanel";
 import AIComposer, { type ComposerModel } from "./components/ui/AIComposer";
+import { applyUiSettings, loadUiSettings, saveUiSettings, type MobileUiSettings } from "./mobileSettings";
+import { recordUsage } from "./tokenUsage";
+import AgentRelay from "./components/AgentRelay";
+import ChatHistorySidebar from "./components/ChatHistorySidebar";
+import { runSwarm, type SwarmAgentStatus } from "./swarm";
+import { fireDueReminders } from "./reminders";
+import { openExternal, tapHaptic } from "./tools/native";
+import {
+  IoAlertCircleOutline,
+  IoCopyOutline,
+  IoInformationCircleOutline,
+  IoStarOutline,
+  IoThumbsDownSharp,
+  IoThumbsUpSharp,
+} from "react-icons/io5";
+import AgenticActivity from "./components/AgenticActivity";
+import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
 import ThinkingIndicator from "./components/ThinkingIndicator";
 import BlurText from "./components/BlurText";
 import AccountSection from "./components/AccountSection";
@@ -17,11 +35,30 @@ import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile }
 import { fetchCloudSettings, fromDesktopProvider, pushCloudSettings } from "./lib/cloudSync";
 
 const SUGGESTIONS = [
-  "What can you do on this phone?",
-  "Summarize what's on my clipboard",
-  "Where am I right now?",
-  "Save a note: buy oat milk",
+  {
+    label: "What can you do?",
+    desc: "See the tools this phone agent has",
+    prompt: "What can you do on this phone?",
+  },
+  {
+    label: "Summarize my clipboard",
+    desc: "Read what you copied",
+    prompt: "Summarize what's on my clipboard",
+  },
+  {
+    label: "Where am I?",
+    desc: "Ask for your approximate location",
+    prompt: "Where am I right now?",
+  },
+  {
+    label: "Save a note",
+    desc: "Keep a reminder on this device",
+    prompt: "Save a note: buy oat milk",
+  },
 ];
+
+/** Stable fallback so the scroll effect does not re-run every render. */
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 const markdownComponents = {
   p: ({ children }: { children?: React.ReactNode }) => (
@@ -81,47 +118,211 @@ const markdownComponents = {
   ),
 };
 
-function MessageRow({ message }: { message: ChatMessage }) {
+/** Desktop-style action row under an assistant reply. */
+function MessageActions({ message, onRate }: { message: ChatMessage; onRate: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+    } catch {
+      // Webviews without clipboard permission: legacy selection fallback.
+      const area = document.createElement("textarea");
+      area.value = message.content;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    setCopied(true);
+    tapHaptic(8);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const feedback = (kind: "good" | "bad" | "report") => {
+    tapHaptic(8);
+    void openExternal(
+      `mailto:madhusudhant207@gmail.com?subject=${encodeURIComponent(
+        "Struct Feedback",
+      )}&body=${encodeURIComponent(`Feedback: ${kind}`)}`,
+    );
+  };
+
+  const action =
+    "flex h-7 w-7 items-center justify-center rounded-md text-faint transition active:bg-panel";
+  return (
+    <div className="mt-1">
+      <div className="flex items-center gap-0.5">
+        <button type="button" onClick={() => void copy()} aria-label="Copy reply" title="Copy" className={action}>
+          {copied ? <span className="text-[9px] text-success">✓</span> : <IoCopyOutline size={13} />}
+        </button>
+        <button type="button" onClick={() => feedback("good")} aria-label="Good response" title="Good response" className={action}>
+          <IoThumbsUpSharp size={13} />
+        </button>
+        <button type="button" onClick={() => feedback("bad")} aria-label="Bad response" title="Bad response" className={action}>
+          <IoThumbsDownSharp size={13} />
+        </button>
+        <button type="button" onClick={() => feedback("report")} aria-label="Report a problem" title="Report a problem" className={action}>
+          <IoAlertCircleOutline size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowInfo((value) => !value)}
+          aria-label="Message details"
+          aria-expanded={showInfo}
+          title="Message details"
+          className={action}
+        >
+          <IoInformationCircleOutline size={13} />
+        </button>
+        <button type="button" onClick={onRate} aria-label="Rate Struct" title="Rate Struct" className={action}>
+          <IoStarOutline size={13} />
+        </button>
+      </div>
+      {showInfo && (
+        <p className="mt-1 text-[9.5px] leading-4 text-faint">
+          {message.model || "model"} · ↑{message.usage?.input ?? 0} ↓
+          {message.usage?.output ?? 0} tokens
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Small star sheet behind the rate button. */
+function RatingSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [rating, setRating] = useState(0);
+  if (!open) return null;
+  const choose = (stars: number) => {
+    setRating(stars);
+    tapHaptic(12);
+    try {
+      localStorage.setItem(
+        "struct-mobile.rating.v1",
+        JSON.stringify({ stars, at: Date.now() }),
+      );
+    } catch {
+      /* storage unavailable */
+    }
+    void openExternal(
+      `mailto:madhusudhant207@gmail.com?subject=${encodeURIComponent(
+        "Struct Feedback",
+      )}&body=${encodeURIComponent(`Rating: ${stars}/5`)}`,
+    );
+    onClose();
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/55" onClick={onClose}>
+      <div
+        className="sheet-up safe-bottom w-full rounded-t-3xl border-t border-line-strong bg-elevated p-5"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <p className="text-[14px] font-medium text-ink">Rate Struct</p>
+        <p className="mt-0.5 text-[11px] text-muted">How is the mobile app treating you?</p>
+        <div className="mt-4 flex justify-center gap-1.5">
+          {[1, 2, 3, 4, 5].map((star) => (
+            <button
+              key={star}
+              type="button"
+              onClick={() => choose(star)}
+              aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
+              className="p-2 text-[26px] leading-none text-faint transition active:scale-90"
+            >
+              {rating >= star ? "★" : "☆"}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MessageRow({ message, onRate }: { message: ChatMessage; onRate: () => void }) {
   if (message.role === "user") {
     return (
-      <div className="msg-in ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-[13px] leading-5 text-ink">
+      <div className="msg-in ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink">
         {message.content}
-      </div>
-    );
-  }
-  if (message.role === "tool") {
-    return (
-      <div className="msg-in flex items-start gap-2 rounded-xl border border-line bg-panel px-2.5 py-2 text-[10.5px] leading-4">
-        <span
-          className={`mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${
-            message.ok ? "bg-success" : "bg-danger"
-          }`}
-        />
-        <div className="min-w-0">
-          <p className="font-medium text-secondary">
-            {message.toolName?.replaceAll("_", " ") ?? "tool"}
-          </p>
-          <p className="line-clamp-3 whitespace-pre-wrap break-words text-faint">
-            {message.content}
-          </p>
-        </div>
+        {message.attachments && message.attachments.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {message.attachments.map((attachment) => (
+              <span
+                key={attachment.name}
+                className="rounded bg-panel px-1.5 py-0.5 text-[9.5px] text-secondary"
+                title={attachment.note ?? attachment.mime}
+              >
+                {attachment.kind === "image"
+                  ? "🖼"
+                  : attachment.kind === "video"
+                    ? "🎬"
+                    : attachment.kind === "pdf"
+                      ? "📄"
+                      : attachment.kind === "text"
+                        ? "📝"
+                        : "📎"}{" "}
+                {attachment.name}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
   if (message.role === "assistant") {
     if (!message.content.trim() && !message.streaming) return null;
     return (
-      <div className="msg-in max-w-[92%] text-[13px] leading-5 text-ink">
+      <div className="msg-in max-w-[92%] text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
           {message.content}
         </ReactMarkdown>
         {message.streaming && (
           <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle" />
         )}
+        {!message.streaming && message.content.trim().length > 0 && (
+          <MessageActions message={message} onRate={onRate} />
+        )}
       </div>
     );
   }
   return null;
+}
+
+function renderMessageGroups(messages: ChatMessage[], onRate: () => void): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  for (let i = 0; i < messages.length; ) {
+    const message = messages[i];
+    if (message.role === 'tool') {
+      const group: ChatMessage[] = [];
+      while (i < messages.length && messages[i].role === 'tool') {
+        group.push(messages[i]);
+        i += 1;
+      }
+      const items: AgenticActivityType[] = group.map((entry, index) => ({
+        id: entry.id,
+        messageIndex: index,
+        tool: entry.toolName ?? 'tool',
+        args: {},
+        status: entry.ok ? 'done' : 'error',
+        output: entry.ok ? entry.content : undefined,
+        error: entry.ok ? undefined : entry.content,
+      }));
+      nodes.push(
+        <AgenticActivity
+          key={`activity-${group[0].id}`}
+          items={items}
+          pending={null}
+          onApprove={() => undefined}
+          onDeny={() => undefined}
+        />,
+      );
+    } else {
+      nodes.push(<MessageRow key={message.id} message={message} onRate={onRate} />);
+      i += 1;
+    }
+  }
+  return nodes;
 }
 
 export default function App() {
@@ -136,7 +337,7 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
-  const messages = activeSession?.messages ?? [];
+  const messages = activeSession?.messages ?? EMPTY_MESSAGES;
   /** Drop-in replacement for a messages setter that writes the active chat. */
   const setMessages = (
     next: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[]),
@@ -158,7 +359,18 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ToolCall | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestion | null>(null);
+  const [swarmAgents, setSwarmAgents] = useState<SwarmAgentStatus[]>([]);
+  const [swarmSelected, setSwarmSelected] = useState("0");
+  const [swarmExpanded, setSwarmExpanded] = useState(false);
+  const [reminderToast, setReminderToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const showToast = (text: string) => {
+    setToast(text);
+    window.setTimeout(() => setToast(null), 4000);
+  };
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ratingOpen, setRatingOpen] = useState(false);
+  const [uiSettings, setUiSettings] = useState<MobileUiSettings>(() => loadUiSettings());
   // Shared account (same Supabase project as the desktop app).
   const [account, setAccount] = useState<NeoUser | null>(null);
   const [accountProfile, setAccountProfile] = useState<Profile | null>(null);
@@ -172,10 +384,16 @@ export default function App() {
   const approvalRef = useRef<((allow: boolean) => void) | null>(null);
   const questionRef = useRef<((answer: string) => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  /** Files picked in the composer, keyed by name until the message is sent. */
+  const pendingFilesRef = useRef<Map<string, File>>(new Map());
+  /** Start point of a horizontal swipe on the history drawer. */
+  const drawerTouchRef = useRef<{ x: number; y: number } | null>(null);
   /** Pending streamed text + timer so a fast SSE stream cannot re-render the
    *  whole message list on every token. */
   const streamBufferRef = useRef("");
   const streamTimerRef = useRef<number | null>(null);
+  /** Usage of the round being finalized, attached to its assistant message. */
+  const lastUsageRef = useRef<{ input: number; output: number } | null>(null);
 
   useEffect(() => {
     // Instant follow: smooth scrolling on every streamed chunk janks on mobile.
@@ -255,6 +473,24 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [sessions]);
 
+  // Fire due reminders while the app is open.
+  useEffect(() => {
+    let alive = true;
+    const tick = () => {
+      void fireDueReminders().then((fired) => {
+        if (!alive || fired.length === 0) return;
+        setReminderToast(fired.map((reminder) => reminder.text).join(" · "));
+        window.setTimeout(() => setReminderToast(null), 8000);
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, 15_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const updateSettings = (patch: Partial<ProviderSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -262,6 +498,24 @@ export default function App() {
       return next;
     });
   };
+
+  const updateUiSettings = (patch: Partial<MobileUiSettings>) => {
+    setUiSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveUiSettings(next);
+      return next;
+    });
+  };
+
+  // Apply appearance settings and follow the OS while in "system" mode.
+  useEffect(() => {
+    applyUiSettings(uiSettings);
+    if (uiSettings.themeMode !== "system") return;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = () => applyUiSettings(uiSettings);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [uiSettings]);
 
   const modelOptions = (() => {
     const list: ComposerModel[] = PROVIDERS.filter(
@@ -290,24 +544,39 @@ export default function App() {
     updateSettings({
       providerId,
       model,
-      ...(provider && providerId !== settings.providerId ? { baseUrl: provider.baseUrl } : {}),
+      ...(provider && providerId !== settings.providerId
+        ? { baseUrl: provider.baseUrl, keyOptional: provider.keyOptional }
+        : {}),
     });
   };
+
+  /** Reason a tool is blocked by the category matrix, or null. */
+  const toolBlocked = useCallback(
+    (call: ToolCall): string | null => {
+      const spec = TOOL_SPECS.find((tool) => tool.name === call.name);
+      return spec && uiSettings.toolPermissions[spec.category] === false
+        ? `The "${spec.category}" tool category is disabled in Settings → Agent.`
+        : null;
+    },
+    [uiSettings.toolPermissions],
+  );
 
   const requestApproval = useCallback(
     (call: ToolCall) =>
       new Promise<boolean>((resolve) => {
-        if (!settings.askBeforeTools) {
+        // Blocked calls skip the gate; executeTool reports the reason.
+        if (toolBlocked(call) || !settings.askBeforeTools) {
           resolve(true);
           return;
         }
         approvalRef.current = resolve;
         setPendingApproval(call);
       }),
-    [settings.askBeforeTools],
+    [settings.askBeforeTools, toolBlocked],
   );
 
   const decideApproval = (allow: boolean) => {
+    tapHaptic(allow ? 12 : 18);
     approvalRef.current?.(allow);
     approvalRef.current = null;
     setPendingApproval(null);
@@ -354,11 +623,17 @@ export default function App() {
     streamBufferRef.current = "";
   };
 
-  const send = async (textOverride?: string) => {
+  const send = async (textOverride?: string, attachments: FileAttachment[] = []) => {
     const text = (textOverride ?? "").trim();
-    if (!text || busy) return;
+    if ((!text && attachments.length === 0) || busy) return;
+    tapHaptic(8);
     setError(null);
-    const user: ChatMessage = { id: uid("user"), role: "user", content: text };
+    const user: ChatMessage = {
+      id: uid("user"),
+      role: "user",
+      content: text,
+      attachments: attachments.length > 0 ? attachments : undefined,
+    };
     const history = [...messages, user];
     const firstMessage = messages.length === 0;
     setMessages(history);
@@ -384,15 +659,19 @@ export default function App() {
           onText: appendStreamingText,
           onAssistantMessage: (message) => {
             clearStreamBuffer();
+            const usage = lastUsageRef.current ?? undefined;
+            lastUsageRef.current = null;
             setMessages((prev) => {
               const index = prev.findLastIndex((m) => m.role === "assistant" && m.streaming);
-              if (index < 0) return [...prev, message];
+              if (index < 0) return [...prev, { ...message, model: settings.model, usage }];
               const next = [...prev];
               next[index] = {
                 ...next[index],
                 content: message.content,
                 toolCalls: message.toolCalls,
                 streaming: false,
+                model: settings.model,
+                usage,
               };
               return next;
             });
@@ -410,7 +689,29 @@ export default function App() {
               },
             ]),
           requestApproval,
-          executeTool: (call) => executeTool(call.name, call.args, { askUser }),
+          onUsage: (usage) => {
+            lastUsageRef.current = usage;
+            recordUsage({ ...usage, model: settings.model });
+          },
+          executeTool: (call) => {
+            const blocked = toolBlocked(call);
+            if (blocked) return Promise.resolve({ ok: false, output: blocked });
+            return executeTool(call.name, call.args, {
+              askUser,
+              runSwarm: async (agents) => {
+                setSwarmAgents(
+                  agents.map((agent) => ({ ...agent, status: "queued", tools: 0 })),
+                );
+                setSwarmSelected("0");
+                const result = await runSwarm(agents, {
+                  settings,
+                  signal: controller.signal,
+                  onUpdate: setSwarmAgents,
+                });
+                return result.summary;
+              },
+            });
+          },
         },
       });
     } catch (e) {
@@ -443,6 +744,21 @@ export default function App() {
     setError(null);
   };
 
+  /** Open the system file picker; files are staged until the message is sent. */
+  const pickFiles = () =>
+    new Promise<string[]>((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.onchange = () => {
+        const files = [...(input.files ?? [])];
+        for (const file of files) pendingFilesRef.current.set(file.name, file);
+        resolve(files.map((file) => file.name));
+      };
+      input.oncancel = () => resolve([]);
+      input.click();
+    });
+
   const selectSession = (id: string) => {
     if (busy) return;
     setActiveSessionId(id);
@@ -463,6 +779,16 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-app text-ink">
+      {reminderToast && (
+        <div className="pointer-events-none fixed inset-x-3 top-14 z-50 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
+          ⏰ {reminderToast}
+        </div>
+      )}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-3 top-14 z-50 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
+          {toast}
+        </div>
+      )}
       <header className="safe-top flex items-center gap-2 border-b border-line px-4 pb-2">
         <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-[13px] font-semibold text-accent">
           S
@@ -475,7 +801,7 @@ export default function App() {
         </div>
         <button
           type="button"
-          onClick={() => setHistoryOpen(true)}
+          onClick={() => setHistoryOpen((open) => !open)}
           aria-label="Chat history"
           title="Chat history"
           className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
@@ -537,42 +863,40 @@ export default function App() {
 
       <main className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-[20px] font-semibold text-accent">
-              S
-            </div>
+          <div className="msg-in flex h-full flex-col items-center justify-center px-4 text-center">
             <BlurText
-              text="What can I help with?"
-              className="mt-3 text-[15px] font-medium"
+              text="Ready to start working?"
+              className="justify-center text-[22px] font-semibold"
               animateBy="words"
               direction="top"
-              delay={60}
+              delay={80}
               stepDuration={0.35}
-              blur={8}
-              distance={30}
+              blur={10}
+              distance={36}
             />
-            <p className="mt-1 max-w-xs text-[11.5px] leading-5 text-muted">
-              I can work with your clipboard, notifications, sharing, location and notes on
-              this device.
+            <p className="mt-1.5 max-w-xs text-[11.5px] leading-5 text-muted">
+              A phone-sized agent: clipboard, notifications, sharing, location and notes
+              on this device.
             </p>
-            <div className="mt-4 grid w-full max-w-sm gap-1.5">
+            <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-1.5 sm:grid-cols-2">
               {SUGGESTIONS.map((suggestion) => (
                 <button
-                  key={suggestion}
+                  key={suggestion.label}
                   type="button"
-                  onClick={() => void send(suggestion)}
-                  className="rounded-xl border border-line bg-panel px-3 py-2.5 text-left text-[12px] text-secondary transition hover:bg-active"
+                  onClick={() => void send(suggestion.prompt)}
+                  className="rounded-xl border border-line bg-panel px-3 py-2.5 text-left transition hover:bg-active"
                 >
-                  {suggestion}
+                  <span className="block text-[12.5px] font-medium text-ink">
+                    {suggestion.label}
+                  </span>
+                  <span className="block text-[10.5px] text-faint">{suggestion.desc}</span>
                 </button>
               ))}
             </div>
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-2.5">
-            {messages.map((message) => (
-              <MessageRow key={message.id} message={message} />
-            ))}
+            {renderMessageGroups(messages, () => setRatingOpen(true))}
             {busy && (
               <div className="px-1 text-[12px]">
                 <ThinkingIndicator words={["Thinking", "Planning", "Working"]} />
@@ -588,20 +912,193 @@ export default function App() {
         )}
       </main>
 
+      {swarmAgents.length > 0 && (
+        <div className="mx-auto mb-1.5 w-full max-w-2xl px-2">
+          <div className="rounded-xl border border-line bg-panel/60 p-2">
+            <div className="flex items-center justify-between px-1 pb-1">
+              <p className="text-[9px] font-semibold uppercase tracking-[0.08em] text-faint">
+                Agent swarm · {swarmAgents.length}
+              </p>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSwarmExpanded(true)}
+                  aria-label="Enlarge swarm view"
+                  title="Enlarge"
+                  className="rounded px-1.5 text-[12px] leading-none text-faint transition hover:text-ink"
+                >
+                  ⤢
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSwarmAgents([]);
+                    setSwarmExpanded(false);
+                  }}
+                  aria-label="Dismiss swarm"
+                  className="rounded px-1.5 text-[13px] leading-none text-faint transition hover:text-ink"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <AgentRelay
+              agents={swarmAgents.map((agent, index) => ({
+                id: String(index),
+                name: agent.name,
+                task:
+                  agent.status === "running"
+                    ? `${agent.tools} tools`
+                    : agent.status,
+                color:
+                  agent.status === "done"
+                    ? "var(--app-success)"
+                    : agent.status === "failed"
+                      ? "var(--app-danger)"
+                      : "var(--app-accent)",
+              }))}
+              value={swarmSelected}
+              onChange={setSwarmSelected}
+              label="Swarm"
+              width={340}
+              className="mx-auto pb-6"
+            />
+            {(() => {
+              const selected = swarmAgents[Number(swarmSelected)];
+              if (!selected) return null;
+              return (
+                <p className="mt-1 line-clamp-2 px-1 text-[10px] leading-4 text-muted">
+                  <span className="text-secondary">{selected.name}:</span>{" "}
+                  {selected.report ?? selected.task}
+                </p>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {swarmAgents.length > 0 && swarmExpanded && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-app">
+          <header className="safe-top flex items-center justify-between border-b border-line px-4 pb-2">
+            <div className="min-w-0">
+              <h1 className="text-[15px] font-medium text-ink">Agent swarm</h1>
+              <p className="truncate text-[10.5px] text-faint">
+                {swarmAgents.filter((agent) => agent.status === "running").length} running ·{" "}
+                {swarmAgents.length} agent{swarmAgents.length === 1 ? "" : "s"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSwarmExpanded(false)}
+              className="rounded-lg bg-panel px-3 py-1.5 text-[12px] text-secondary"
+            >
+              Collapse
+            </button>
+          </header>
+          <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            <div className="mx-auto w-full max-w-2xl">
+              <div className="rounded-xl border border-line bg-panel/60 p-2">
+                <AgentRelay
+                  agents={swarmAgents.map((agent, index) => ({
+                    id: String(index),
+                    name: agent.name,
+                    task:
+                      agent.status === "running" ? `${agent.tools} tools` : agent.status,
+                    color:
+                      agent.status === "done"
+                        ? "var(--app-success)"
+                        : agent.status === "failed"
+                          ? "var(--app-danger)"
+                          : "var(--app-accent)",
+                  }))}
+                  value={swarmSelected}
+                  onChange={setSwarmSelected}
+                  label="Swarm"
+                  width={Math.min(520, Math.max(280, window.innerWidth - 72))}
+                  className="mx-auto pb-6"
+                />
+              </div>
+
+              <div className="mt-3 flex flex-col gap-1.5">
+                {swarmAgents.map((agent, index) => {
+                  const selected = String(index) === swarmSelected;
+                  return (
+                    <button
+                      key={`${agent.name}-${index}`}
+                      type="button"
+                      onClick={() => setSwarmSelected(String(index))}
+                      className={`rounded-xl border p-3 text-left transition ${
+                        selected
+                          ? "border-accent bg-accent-soft"
+                          : "border-line bg-panel hover:bg-active"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            agent.status === "done"
+                              ? "bg-success"
+                              : agent.status === "failed"
+                                ? "bg-danger"
+                                : "animate-pulse bg-accent"
+                          }`}
+                        />
+                        <span className="min-w-0 truncate text-[12.5px] font-medium text-ink">
+                          {agent.name}
+                        </span>
+                        {agent.specialty && (
+                          <span className="shrink-0 rounded bg-app px-1.5 py-0.5 text-[8.5px] uppercase tracking-wide text-faint">
+                            {agent.specialty}
+                          </span>
+                        )}
+                        <span className="ml-auto shrink-0 text-[9.5px] text-faint">
+                          {agent.tools} tools · {agent.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10.5px] leading-4 text-muted">
+                        {agent.task}
+                      </p>
+                      {agent.report && (
+                        <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-5 text-secondary">
+                          {agent.report}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <footer className="safe-bottom border-t border-line bg-app px-2 pt-2">
         <div className="mx-auto max-w-2xl">
           <AIComposer
             placeholder="Message Struct…"
             busy={busy}
-            onSend={(text) => {
-              void send(text);
+            onSend={(text, detail) => {
+              void (async () => {
+                const files = detail.attachmentItems
+                  .map((item) => pendingFilesRef.current.get(item.path))
+                  .filter((file): file is File => !!file);
+                for (const item of detail.attachmentItems) {
+                  pendingFilesRef.current.delete(item.path);
+                }
+                const attachments = files.length
+                  ? await Promise.all(files.map(toAttachment))
+                  : [];
+                void send(text, attachments);
+              })();
             }}
+            onAttach={() => pickFiles()}
             onStop={stop}
             models={modelOptions}
             defaultModel={`${settings.providerId}:${settings.model}`}
             onModelChange={selectModel}
             defaultEffort="Medium"
-            maxInputHeight={132}
+            maxInputHeight={uiSettings.composerMaxHeight}
+            ctrlEnterToSend={!uiSettings.enterToSend}
             className="w-full"
           />
           <p className="pb-1 pt-1 text-center text-[9px] text-faint">
@@ -615,67 +1112,99 @@ export default function App() {
           className="fixed inset-0 z-30 flex bg-black/55"
           onClick={() => setHistoryOpen(false)}
         >
-          <aside
-            className="safe-top safe-bottom flex h-full w-[82%] max-w-xs flex-col border-r border-line bg-panel p-3"
+          <div
+            className="relative flex h-full bg-panel"
             onClick={(event) => event.stopPropagation()}
+            onTouchStart={(event) => {
+              const touch = event.touches[0];
+              drawerTouchRef.current = { x: touch.clientX, y: touch.clientY };
+            }}
+            onTouchEnd={(event) => {
+              const start = drawerTouchRef.current;
+              drawerTouchRef.current = null;
+              if (!start) return;
+              const touch = event.changedTouches[0];
+              const dx = touch.clientX - start.x;
+              const dy = touch.clientY - start.y;
+              // Swipe left to dismiss, but only for a clearly horizontal drag.
+              if (dx < -60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                tapHaptic(8);
+                setHistoryOpen(false);
+              }
+            }}
           >
-            <div className="flex items-center justify-between px-1 pb-2">
-              <p className="text-[13px] font-medium text-ink">Chats</p>
-              <button
-                type="button"
-                onClick={newChat}
-                className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-on-accent"
-              >
-                New chat
-              </button>
-            </div>
-            <div className="scroll-area min-h-0 flex-1 overflow-y-auto">
-              {sessions.map((session) => (
-                <div
-                  key={session.id}
-                  className={`group flex items-center gap-1 rounded-lg px-2 py-2 ${
-                    session.id === activeSessionId ? "bg-active" : "hover:bg-elevated"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => selectSession(session.id)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <p className="truncate text-[12.5px] text-ink">{session.title}</p>
-                    <p className="text-[10px] text-faint">
-                      {session.messages.length} message
-                      {session.messages.length === 1 ? "" : "s"} ·{" "}
-                      {new Date(session.updatedAt).toLocaleDateString()}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteSession(session.id)}
-                    aria-label={`Delete ${session.title}`}
-                    title="Delete chat"
-                    className="rounded p-1 text-faint transition hover:bg-active hover:text-danger"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          </aside>
+            <ChatHistorySidebar
+              isOpen
+              onToggleHistory={() => setHistoryOpen(false)}
+              onClose={() => setHistoryOpen(false)}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              onSelectSession={selectSession}
+              onNewChat={newChat}
+              onDeleteSession={deleteSession}
+              onOpenSettings={() => {
+                setHistoryOpen(false);
+                setSettingsOpen(true);
+              }}
+              onOpenAiSettings={() => {
+                setHistoryOpen(false);
+                setSettingsOpen(true);
+              }}
+              onOpenPlugins={() => {
+                setHistoryOpen(false);
+                setSettingsOpen(true);
+              }}
+              onOpenAccount={() => {
+                setHistoryOpen(false);
+                setAccountOpen(true);
+              }}
+              onOpenInfoPanel={() => {
+                setHistoryOpen(false);
+                setSettingsOpen(true);
+              }}
+              onOpenWorkspace={() => {
+                setHistoryOpen(false);
+                showToast('Workspace folders are available in the desktop app.');
+              }}
+            />
+          </div>
         </div>
       )}
 
       <ApprovalSheet call={pendingApproval} onDecide={decideApproval} />
+      <RatingSheet open={ratingOpen} onClose={() => setRatingOpen(false)} />
       <AskUserSheet
         key={pendingQuestion?.question ?? "none"}
         request={pendingQuestion}
         onSubmit={answerQuestion}
       />
-      <SettingsSheet
+      <SettingsPanel
         open={settingsOpen}
-        settings={settings}
-        onChange={updateSettings}
         onClose={() => setSettingsOpen(false)}
+        ui={uiSettings}
+        onUiChange={updateUiSettings}
+        settings={settings}
+        onSettingsChange={updateSettings}
+        account={account}
+        accountProfile={accountProfile}
+        accountLoading={accountLoading}
+        onAccountRefresh={() => void refreshAccount()}
+        onClearChats={() => {
+          const session: MobileSession = {
+            id: uid("chat"),
+            title: "New chat",
+            messages: [],
+            updatedAt: Date.now(),
+          };
+          setSessions([session]);
+          setActiveSessionId(session.id);
+        }}
+        onResetSettings={() => {
+          localStorage.removeItem("struct-mobile.settings.v1");
+          localStorage.removeItem("struct-mobile.ui-settings.v1");
+          setSettings(loadSettings());
+          setUiSettings(loadUiSettings());
+        }}
       />
       {accountOpen && (
         <div className="fixed inset-0 z-40 flex flex-col bg-app">

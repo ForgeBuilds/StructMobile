@@ -1,6 +1,9 @@
 import { addNote, loadNotes } from "../store";
 import type { ToolResult, ToolSpec } from "../types";
 import * as native from "./native";
+import { GITHUB_TOOL_SPECS, executeGitHubTool, isGitHubTool } from "../plugins";
+import { addReminder, cancelReminder, loadReminders } from "../reminders";
+import type { SwarmAgentSpec } from "../swarm";
 
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: "object",
@@ -10,7 +13,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
 
 /** Tools the mobile agent can use. Everything device-related goes through the
  *  native layer (Tauri plugins) and asks the OS for permission. */
-export const TOOL_SPECS: ToolSpec[] = [
+const BASE_TOOL_SPECS: ToolSpec[] = [
   {
     name: "device_info",
     category: "device",
@@ -110,10 +113,78 @@ export const TOOL_SPECS: ToolSpec[] = [
       ["question"],
     ),
   },
+  {
+    name: "spawn_agents",
+    category: "swarm",
+    description:
+      "Delegate to named sub-agents. Use it ONLY when the work is genuinely parallel/decomposable (independent research, separate files or analyses) or when the user explicitly asks for multiple agents/a swarm. For a single small task, do it yourself. Requires at least 2 agents.",
+    parameters: object(
+      {
+        agents: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: 'Short agent name, e.g. "Meeting Scout".' },
+              specialty: { type: "string", description: "What this agent focuses on." },
+              task: { type: "string", description: "Self-contained instruction for the agent." },
+            },
+            required: ["name", "task"],
+          },
+          description: "1-6 agents to run in parallel.",
+        },
+      },
+      ["agents"],
+    ),
+  },
+  {
+    name: "set_reminder",
+    category: "app",
+    description:
+      "Set a reminder; the app notifies the user when it is due (while the app is running).",
+    parameters: object(
+      {
+        text: { type: "string", description: "What to remind the user about." },
+        minutes: { type: "number", description: "Minutes from now (1 minute to 30 days)." },
+      },
+      ["text", "minutes"],
+    ),
+  },
+  {
+    name: "list_reminders",
+    category: "app",
+    description: "List pending reminders on this device.",
+    parameters: object({}),
+  },
+  {
+    name: "cancel_reminder",
+    category: "app",
+    description: "Cancel a pending reminder by id.",
+    parameters: object({ id: { type: "string" } }, ["id"]),
+  },
+  {
+    name: "compose_email",
+    category: "communication",
+    description:
+      "Open the device mail app with a pre-filled email (meeting invites, follow-ups, …).",
+    parameters: object(
+      {
+        to: { type: "string", description: "Recipient address (optional)." },
+        subject: { type: "string" },
+        body: { type: "string" },
+      },
+      ["subject"],
+    ),
+  },
 ];
+
+/** Built-in device tools plus the connected-service plugins. */
+export const TOOL_SPECS: ToolSpec[] = [...BASE_TOOL_SPECS, ...GITHUB_TOOL_SPECS];
 
 export interface ToolContext {
   askUser: (question: string, options?: string[]) => Promise<string>;
+  /** Run a named-agent swarm. Injected by the host so it can own the UI. */
+  runSwarm?: (agents: SwarmAgentSpec[]) => Promise<string>;
 }
 
 const ok = (output: string): ToolResult => ({ ok: true, output });
@@ -170,7 +241,62 @@ export async function executeTool(
           : undefined;
         return ok(await ctx.askUser(String(args.question ?? ""), options));
       }
+      case "spawn_agents": {
+        if (!ctx.runSwarm) return { ok: false, output: "Swarms are not available here." };
+        const raw = Array.isArray(args.agents) ? args.agents : [];
+        const agents: SwarmAgentSpec[] = raw
+          .map((entry, index) => {
+            const value = (entry ?? {}) as Record<string, unknown>;
+            return {
+              name: String(value.name ?? `agent ${index + 1}`).trim(),
+              specialty: value.specialty ? String(value.specialty) : undefined,
+              task: String(value.task ?? "").trim(),
+            };
+          })
+          .filter((agent) => agent.task);
+        if (agents.length < 2) {
+          return {
+            ok: false,
+            output:
+              "A swarm needs at least 2 agents. This task is not parallel enough to delegate — do it yourself.",
+          };
+        }
+        return ok(await ctx.runSwarm(agents));
+      }
+      case "set_reminder": {
+        const reminder = addReminder(String(args.text ?? ""), Number(args.minutes ?? 0));
+        return ok(
+          `Reminder ${reminder.id} set for ${new Date(reminder.dueAt).toLocaleString()}: ${reminder.text}`,
+        );
+      }
+      case "list_reminders": {
+        const pending = loadReminders().filter((reminder) => !reminder.fired);
+        return ok(
+          pending.length === 0
+            ? "No pending reminders."
+            : pending
+                .map(
+                  (reminder) =>
+                    `- ${reminder.id} · ${new Date(reminder.dueAt).toLocaleString()}: ${reminder.text}`,
+                )
+                .join("\n"),
+        );
+      }
+      case "cancel_reminder":
+        return ok(
+          cancelReminder(String(args.id ?? ""))
+            ? "Reminder cancelled."
+            : "No reminder with that id.",
+        );
+      case "compose_email": {
+        const to = String(args.to ?? "").trim();
+        const subject = String(args.subject ?? "");
+        const body = String(args.body ?? "");
+        const url = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        return ok(await native.openExternal(url));
+      }
       default:
+        if (isGitHubTool(name)) return executeGitHubTool(name, args);
         return { ok: false, output: `Unknown tool: ${name}` };
     }
   } catch (error) {

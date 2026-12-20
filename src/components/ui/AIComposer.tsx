@@ -1002,7 +1002,7 @@ export default function AIComposer({
           onKeyDown={onKeyDown}
         />
 
-        <div className="relative flex flex-wrap items-center justify-between gap-2">
+        <div className="aic-controls-row relative flex flex-wrap items-center justify-between gap-2">
           {/* Left controls */}
           <div className="flex min-w-0 items-center gap-2">
             {/* Add files */}
@@ -1817,6 +1817,30 @@ const STYLE = `
 
 .aic-effort-submenu-bridge {
   left: 278px;
+}
+
+/* Controls stay on one line at phone widths: the model trigger truncates
+   instead of wrapping the record/send buttons onto a second row. */
+.aic-controls-row {
+  flex-wrap: nowrap;
+}
+.aic-controls-row > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.aic-controls-row > div:last-child {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 420px) {
+  .aic-model-trigger-btn {
+    max-width: 32vw;
+  }
+  .aic-mode-btn {
+    padding: 0 8px;
+    font-size: 13.5px;
+  }
 }
 
 @media (max-width: 760px) {

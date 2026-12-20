@@ -37,9 +37,11 @@ export async function notify(title: string, body: string): Promise<string> {
   return "Notification sent.";
 }
 
-/** Open an http(s) link in the system browser. */
+/** Open a link or app URL (http(s), mailto:, tel:, sms:) in the system handler. */
 export async function openExternal(url: string): Promise<string> {
-  if (!/^https?:\/\//i.test(url)) throw new Error("Only http(s) URLs can be opened.");
+  if (!/^(https?|mailto|tel|sms):/i.test(url)) {
+    throw new Error("Only http(s), mailto, tel and sms links can be opened.");
+  }
   if (isTauri()) await openUrl(url);
   else window.open(url, "_blank", "noopener,noreferrer");
   return `Opened ${url}`;
@@ -53,6 +55,15 @@ export async function shareText(text: string, title?: string): Promise<string> {
   }
   await copyToClipboard(text);
   return "Sharing is not available here, so the text was copied to the clipboard instead.";
+}
+
+/** Short haptic tick for touch interactions (no-op where unsupported). */
+export function tapHaptic(durationMs = 10): void {
+  try {
+    navigator.vibrate?.(Math.max(5, Math.min(40, durationMs)));
+  } catch {
+    /* no vibration support */
+  }
 }
 
 export function vibrate(durationMs: number): string {

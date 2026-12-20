@@ -20,7 +20,7 @@ export interface CloudSettingsRow {
 
 /** Struct Mobile preset id → desktop ProviderId. */
 const TO_DESKTOP: Record<string, string> = { gemini: "google" };
-const FROM_DESKTOP: Record<string, string> = { google: "gemini" };
+const FROM_DESKTOP: Record<string, string> = {};
 
 export function toDesktopProvider(id: string): string {
   return TO_DESKTOP[id] ?? id;

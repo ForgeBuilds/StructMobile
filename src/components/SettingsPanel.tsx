@@ -1,0 +1,1024 @@
+import { useState, type ReactNode } from "react";
+import {
+  IoChatbubblesOutline,
+  IoChevronBack,
+  IoColorPaletteOutline,
+  IoExtensionPuzzle,
+  IoFlashOutline,
+  IoHardwareChipOutline,
+  IoInformationCircleOutline,
+  IoKeypadOutline,
+  IoPersonCircleOutline,
+  IoShieldCheckmarkOutline,
+  IoSparklesOutline,
+  IoStatsChartOutline,
+} from "react-icons/io5";
+import AccountSection from "./AccountSection";
+import { PROVIDERS } from "../providers";
+import type { ProviderSettings, ToolCategory } from "../types";
+import type { NeoUser, Profile } from "../lib/auth";
+import type { MobileUiSettings } from "../mobileSettings";
+import { ACCENT_SWATCHES } from "../mobileSettings";
+import { LANGUAGE_OPTIONS, setActiveLanguage, useTranslation } from "../i18n";
+import { TOOL_SPECS } from "../tools/registry";
+import { formatTokens, getUsage, resetUsage, todayUsage } from "../tokenUsage";
+import { deleteAllCloudData } from "../lib/cloudSync";
+import { clearNotes, loadNotes, loadSessions } from "../store";
+import { connectGitHub, disconnectGitHub, githubAuth } from "../plugins";
+import appIcon from "../assets/images/icon.png";
+
+type SectionId =
+  | "account"
+  | "appearance"
+  | "ai"
+  | "agent"
+  | "chat"
+  | "tools"
+  | "plugins"
+  | "dashboard"
+  | "shortcuts"
+  | "data"
+  | "about";
+
+interface SectionMeta {
+  id: SectionId;
+  label: string;
+  hint: string;
+  group: "Personal" | "Workspace" | "AI" | "System";
+  icon: ReactNode;
+}
+
+const SECTIONS: SectionMeta[] = [
+  { id: "account", label: "Account", hint: "Profile, sync and signed-in devices", group: "Personal", icon: <IoPersonCircleOutline size={16} /> },
+  { id: "appearance", label: "Appearance", hint: "Theme, accent, type and motion", group: "Workspace", icon: <IoColorPaletteOutline size={16} /> },
+  { id: "chat", label: "Chat & Composer", hint: "Sending, approvals and the prompt bar", group: "Workspace", icon: <IoChatbubblesOutline size={16} /> },
+  { id: "tools", label: "Device tools", hint: "What the agent can do on this phone", group: "Workspace", icon: <IoFlashOutline size={16} /> },
+  { id: "plugins", label: "Plugins", hint: "Connected services and integrations", group: "Workspace", icon: <IoExtensionPuzzle size={16} /> },
+  { id: "shortcuts", label: "Shortcuts", hint: "Keys and gestures at a glance", group: "Workspace", icon: <IoKeypadOutline size={16} /> },
+  { id: "ai", label: "AI Providers", hint: "Provider, endpoint, model and key", group: "AI", icon: <IoHardwareChipOutline size={16} /> },
+  { id: "agent", label: "Agent", hint: "Approvals and tool permissions", group: "AI", icon: <IoSparklesOutline size={16} /> },
+  { id: "dashboard", label: "Dashboard", hint: "Token usage on this device", group: "AI", icon: <IoStatsChartOutline size={16} /> },
+  { id: "data", label: "Privacy & Data", hint: "Local and cloud data", group: "System", icon: <IoShieldCheckmarkOutline size={16} /> },
+  { id: "about", label: "About", hint: "Version, stack and links", group: "System", icon: <IoInformationCircleOutline size={16} /> },
+];
+
+const GROUPS: Array<SectionMeta["group"]> = ["Personal", "Workspace", "AI", "System"];
+
+const inputClass =
+  "h-10 w-full min-w-0 rounded-xl bg-app px-3 text-[12.5px] text-ink outline-none placeholder:text-faint";
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mb-2">
+      <div className="mb-1 mt-7 flex items-center gap-3 first:mt-0">
+        <p className="select-none text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">
+          {title}
+        </p>
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-line" />
+      </div>
+      <div className="flex flex-col">{children}</div>
+    </section>
+  );
+}
+
+function Row({
+  title,
+  description,
+  children,
+  stacked = false,
+}: {
+  title: string;
+  description?: string;
+  children?: ReactNode;
+  stacked?: boolean;
+}) {
+  return (
+    <div
+      className={`flex gap-3 rounded-md px-2 py-4 transition-colors hover:bg-elevated/50 ${
+        stacked ? "flex-col" : "flex-col sm:flex-row sm:items-center sm:justify-between"
+      }`}
+    >
+      <div className="min-w-0 max-w-xl">
+        <p className="text-[13px] font-medium text-ink">{title}</p>
+        {description && (
+          <p className="mt-1 text-[11.5px] leading-[1.55] text-muted">{description}</p>
+        )}
+      </div>
+      {children && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
+      )}
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+        checked ? "bg-accent" : "bg-active"
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+          checked ? "left-[18px]" : "left-0.5"
+        }`}
+      />
+    </button>
+  );
+}
+
+function Slider({
+  value,
+  min,
+  max,
+  step,
+  unit,
+  onChange,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="w-28 accent-[var(--app-accent)]"
+      />
+      <span className="w-10 text-right text-[10.5px] tabular-nums text-secondary">
+        {value}
+        {unit ?? ""}
+      </span>
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: Array<{ id: T; label: string }>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex shrink-0 overflow-hidden rounded-lg border border-line">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          onClick={() => onChange(option.id)}
+          className={`px-2.5 py-1 text-[11px] transition ${
+            value === option.id
+              ? "bg-active text-ink"
+              : "text-secondary hover:bg-panel"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function QuietButton({
+  children,
+  onClick,
+  danger = false,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-lg bg-app px-2.5 py-1 text-[11px] transition hover:bg-active ${
+        danger ? "text-danger" : "text-secondary"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+const TOOL_CATEGORY_META: Array<{ id: ToolCategory; label: string; description: string }> = [
+  { id: "device", label: "Device access", description: "Clipboard, location, vibration, notes and device info." },
+  { id: "communication", label: "Communication", description: "Notifications, sharing and the mail app." },
+  { id: "network", label: "Network", description: "Opening links and GitHub requests." },
+  { id: "app", label: "App data", description: "Saved notes and asking you a question." },
+  { id: "swarm", label: "Agent swarms", description: "Let the agent delegate to named sub-agents." },
+];
+
+export interface SettingsPanelProps {
+  open: boolean;
+  onClose: () => void;
+  ui: MobileUiSettings;
+  onUiChange: (patch: Partial<MobileUiSettings>) => void;
+  settings: ProviderSettings;
+  onSettingsChange: (patch: Partial<ProviderSettings>) => void;
+  account: NeoUser | null;
+  accountProfile: Profile | null;
+  accountLoading: boolean;
+  onAccountRefresh: () => void;
+  onClearChats: () => void;
+  onResetSettings: () => void;
+}
+
+export default function SettingsPanel({
+  open,
+  onClose,
+  ui,
+  onUiChange,
+  settings,
+  onSettingsChange,
+  account,
+  accountProfile,
+  accountLoading,
+  onAccountRefresh,
+  onClearChats,
+  onResetSettings,
+}: SettingsPanelProps) {
+  const [section, setSection] = useState<SectionId | null>(null);
+  const [query, setQuery] = useState("");
+  const [usageTick, setUsageTick] = useState(0);
+  const [dataMsg, setDataMsg] = useState("");
+  const [githubLogin, setGithubLogin] = useState<string | null>(
+    () => githubAuth()?.login ?? null,
+  );
+  const [githubToken, setGithubToken] = useState("");
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubError, setGithubError] = useState("");
+  const [githubNotice, setGithubNotice] = useState("");
+  const [testBusy, setTestBusy] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const { language } = useTranslation();
+  void usageTick;
+
+  if (!open) return null;
+
+  /** Probe the configured endpoint's /models list with the current key. */
+  const testConnection = async () => {
+    setTestBusy(true);
+    setTestResult(null);
+    try {
+      const base = settings.baseUrl.trim().replace(/\/+$/, "");
+      if (!base) throw new Error("Set an API base URL first.");
+      const response = await fetch(`${base}/models`, {
+        headers: settings.apiKey.trim()
+          ? { Authorization: `Bearer ${settings.apiKey.trim()}` }
+          : {},
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+      const data = (await response.json().catch(() => null)) as
+        | { data?: unknown[]; models?: unknown[] }
+        | null;
+      const count = Array.isArray(data?.data)
+        ? data.data.length
+        : Array.isArray(data?.models)
+          ? data.models.length
+          : 0;
+      setTestResult({
+        ok: true,
+        message: `Connected${count ? ` · ${count} model${count === 1 ? "" : "s"}` : ""}.`,
+      });
+    } catch (error) {
+      setTestResult({
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      setTestBusy(false);
+    }
+  };
+
+  const active = section ? SECTIONS.find((item) => item.id === section) ?? null : null;
+  const normalized = query.trim().toLowerCase();
+  const filtered = normalized
+    ? SECTIONS.filter((item) =>
+        `${item.label} ${item.hint} ${item.group}`.toLowerCase().includes(normalized),
+      )
+    : SECTIONS;
+
+  const setPermission = (category: ToolCategory, value: boolean) =>
+    onUiChange({ toolPermissions: { ...ui.toolPermissions, [category]: value } });
+
+  const usage = getUsage();
+  const today = todayUsage();
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col bg-app">
+      <header className="safe-top flex items-center gap-2 border-b border-line px-3 pb-2">
+        {active && (
+          <button
+            type="button"
+            onClick={() => setSection(null)}
+            aria-label="Back to settings"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-panel text-secondary"
+          >
+            <IoChevronBack size={15} />
+          </button>
+        )}
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[15px] font-medium text-ink">
+            {active ? active.label : "Settings"}
+          </h1>
+          <p className="truncate text-[10.5px] text-faint">
+            {active ? active.hint : "Account, appearance, AI, agent and data"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="shrink-0 rounded-lg bg-panel px-3 py-1.5 text-[12px] text-secondary"
+        >
+          Done
+        </button>
+      </header>
+
+      <div className="scroll-area min-h-0 flex-1 overflow-y-auto">
+        {!active ? (
+          <div className="px-3 py-3">
+            <input
+              type="text"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search settings"
+              spellCheck={false}
+              aria-label="Search settings"
+              className={inputClass}
+            />
+            {filtered.length === 0 && (
+              <p className="px-2 py-6 text-center text-[11.5px] text-muted">
+                No settings match “{query.trim()}”.
+              </p>
+            )}
+            {GROUPS.map((group) => {
+              const items = filtered.filter((item) => item.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group}>
+                  <p className="px-2 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.08em] text-faint">
+                    {group}
+                  </p>
+                  <div className="overflow-hidden rounded-xl border border-line">
+                    {items.map((item, index) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSection(item.id)}
+                        className={`flex w-full items-center gap-3 bg-panel/30 px-3 py-3 text-left transition active:bg-panel ${
+                          index > 0 ? "border-t border-line" : ""
+                        }`}
+                      >
+                        <span className="shrink-0 text-muted">{item.icon}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] text-ink">{item.label}</span>
+                          <span className="block truncate text-[10.5px] text-faint">
+                            {item.hint}
+                          </span>
+                        </span>
+                        <span aria-hidden className="shrink-0 text-[12px] text-faint">
+                          ›
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="px-3 py-3">
+            {section === "account" && (
+              <AccountSection
+                account={account}
+                profile={accountProfile}
+                authLoading={accountLoading}
+                onAccountRefresh={onAccountRefresh}
+              />
+            )}
+
+            {section === "appearance" && (
+              <>
+                <Group title="Theme">
+                  <Row title="Appearance" description="Follow the system or force a mode.">
+                    <Segmented
+                      value={ui.themeMode}
+                      onChange={(themeMode) => onUiChange({ themeMode })}
+                      options={[
+                        { id: "system", label: "Auto" },
+                        { id: "dark", label: "Dark" },
+                        { id: "light", label: "Light" },
+                      ]}
+                    />
+                  </Row>
+                </Group>
+                <Group title="Accent">
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+                    {ACCENT_SWATCHES.map((swatch) => (
+                      <button
+                        key={swatch.value}
+                        type="button"
+                        title={swatch.label}
+                        aria-label={swatch.label}
+                        onClick={() => onUiChange({ accent: swatch.value })}
+                        className={`h-6 w-6 rounded-full border transition ${
+                          ui.accent === swatch.value
+                            ? "border-ink"
+                            : "border-line-strong hover:border-muted"
+                        }`}
+                        style={{ background: swatch.value }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Custom accent"
+                      value={ui.accent}
+                      onChange={(event) => onUiChange({ accent: event.target.value })}
+                      className="h-7 w-9 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                    />
+                  </div>
+                </Group>
+                <Group title="Language">
+                  <Row
+                    title="Interface language"
+                    description="Applies immediately. Missing strings fall back to English."
+                  >
+                    <select
+                      value={language}
+                      onChange={(event) => setActiveLanguage(event.target.value)}
+                      className="ui-select w-40"
+                    >
+                      {LANGUAGE_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </Row>
+                </Group>
+                <Group title="Type & motion">
+                  <Row title="Interface font" description="Applies to the whole app.">
+                    <select
+                      value={ui.uiFont}
+                      onChange={(event) =>
+                        onUiChange({ uiFont: event.target.value as MobileUiSettings["uiFont"] })
+                      }
+                      className="ui-select w-40"
+                    >
+                      <option value="system">System</option>
+                      <option value="rounded">Rounded</option>
+                      <option value="serif">Serif</option>
+                      <option value="mono">Mono</option>
+                    </select>
+                  </Row>
+                  <Row title="Chat font size" description="Message text on this device.">
+                    <Slider
+                      value={ui.chatFontSize}
+                      min={11}
+                      max={20}
+                      step={0.5}
+                      unit="px"
+                      onChange={(chatFontSize) => onUiChange({ chatFontSize })}
+                    />
+                  </Row>
+                  <Row title="Line height" description="Spacing between lines of a reply.">
+                    <Slider
+                      value={ui.chatLineHeight}
+                      min={1.1}
+                      max={2.2}
+                      step={0.05}
+                      onChange={(chatLineHeight) => onUiChange({ chatLineHeight })}
+                    />
+                  </Row>
+                  <Row title="Reduce motion" description="Turns off animations and transitions.">
+                    <Toggle
+                      checked={ui.reduceMotion}
+                      onChange={(reduceMotion) => onUiChange({ reduceMotion })}
+                    />
+                  </Row>
+                </Group>
+              </>
+            )}
+
+            {section === "ai" && (
+              <>
+                <Group title="Provider">
+                  <Row title="AI provider" description="Where chat requests are sent.">
+                    <select
+                      value={settings.providerId}
+                      onChange={(event) => {
+                        const provider = PROVIDERS.find((entry) => entry.id === event.target.value);
+                        if (!provider) return;
+                        setTestResult(null);
+                        onSettingsChange({
+                          providerId: provider.id,
+                          baseUrl: provider.baseUrl,
+                          model: provider.model,
+                          keyOptional: provider.keyOptional,
+                        });
+                      }}
+                      className="ui-select w-44"
+                    >
+                      {PROVIDERS.map((provider) => (
+                        <option key={provider.id} value={provider.id}>
+                          {provider.label}
+                        </option>
+                      ))}
+                    </select>
+                  </Row>
+                  <Row title="Local models" description="Ollama and llama.cpp model browser.">
+                    <span className="rounded-full bg-app px-2 py-0.5 text-[9px] uppercase tracking-wide text-faint">
+                      Desktop only
+                    </span>
+                  </Row>
+                </Group>
+                <Group title="Connection">
+                  <Row title="API base URL" stacked>
+                    <input
+                      value={settings.baseUrl}
+                      onChange={(event) => onSettingsChange({ baseUrl: event.target.value })}
+                      placeholder="https://api.openai.com/v1"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      className={`${inputClass} w-full`}
+                    />
+                  </Row>
+                  <Row title="Test connection" description="Check the endpoint and key before chatting.">
+                    <button
+                      type="button"
+                      disabled={testBusy}
+                      onClick={() => void testConnection()}
+                      className="rounded-lg bg-app px-2.5 py-1 text-[11px] text-secondary transition hover:bg-active disabled:opacity-50"
+                    >
+                      {testBusy ? "Testing…" : "Test"}
+                    </button>
+                  </Row>
+                  {testResult && (
+                    <p
+                      className={`px-3 pb-3 text-[10.5px] leading-4 ${
+                        testResult.ok ? "text-success" : "text-danger"
+                      }`}
+                    >
+                      {testResult.message}
+                    </p>
+                  )}
+                  <Row title="Model" stacked>
+                    <input
+                      value={settings.model}
+                      onChange={(event) => onSettingsChange({ model: event.target.value })}
+                      placeholder="gpt-4o-mini"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      className={`${inputClass} w-full`}
+                    />
+                  </Row>
+                  <Row
+                    title="Requires API key"
+                    description="Turn off for local servers that don't check a key."
+                  >
+                    <Toggle
+                      checked={!settings.keyOptional}
+                      onChange={(requires) => onSettingsChange({ keyOptional: !requires })}
+                    />
+                  </Row>
+                  {!settings.keyOptional && (
+                    <Row title="API key" description="Stored on this device; sent only to your provider." stacked>
+                      <input
+                        type="password"
+                        value={settings.apiKey}
+                        onChange={(event) => onSettingsChange({ apiKey: event.target.value })}
+                        placeholder="sk-…"
+                        autoComplete="off"
+                        spellCheck={false}
+                        className={`${inputClass} w-full`}
+                      />
+                    </Row>
+                  )}
+                </Group>
+                <p className="px-1 pb-4 text-[10px] leading-4 text-faint">
+                  Pointing at a local server? Use http://127.0.0.1:PORT/v1 on the same machine,
+                  or your computer’s LAN address (e.g. http://192.168.1.20:11434/v1) from a phone.
+                </p>
+                <Group title="Behavior">
+                  <Row title="System prompt" stacked>
+                    <textarea
+                      value={settings.systemPrompt}
+                      onChange={(event) => onSettingsChange({ systemPrompt: event.target.value })}
+                      rows={4}
+                      className="w-full resize-none rounded-xl bg-app px-3 py-2.5 text-[12.5px] leading-5 text-ink outline-none"
+                    />
+                  </Row>
+                  <Row title="Temperature" description="Lower is more focused.">
+                    <Slider
+                      value={settings.temperature}
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      onChange={(temperature) => onSettingsChange({ temperature })}
+                    />
+                  </Row>
+                </Group>
+                <p className="px-1 text-[10px] leading-4 text-faint">
+                  {account
+                    ? "Provider settings sync to your Struct account."
+                    : "Sign in from Account to sync provider settings across devices."}
+                </p>
+              </>
+            )}
+
+            {section === "agent" && (
+              <>
+                <Group title="Approval">
+                  <Row
+                    title="Ask before tools"
+                    description="Show a permission card before the agent acts on the device."
+                  >
+                    <Toggle
+                      checked={settings.askBeforeTools}
+                      onChange={(askBeforeTools) => onSettingsChange({ askBeforeTools })}
+                    />
+                  </Row>
+                </Group>
+                <Group title="Tool categories">
+                  {TOOL_CATEGORY_META.map((category) => (
+                    <Row
+                      key={category.id}
+                      title={category.label}
+                      description={category.description}
+                    >
+                      <Toggle
+                        checked={ui.toolPermissions[category.id] !== false}
+                        onChange={(value) => setPermission(category.id, value)}
+                      />
+                    </Row>
+                  ))}
+                </Group>
+                <p className="px-1 text-[10.5px] leading-4 text-faint">
+                  Disabled categories are blocked before the approval card, even in Full access.
+                </p>
+              </>
+            )}
+
+            {section === "chat" && (
+              <>
+                <Group title="Composer">
+                  <Row title="Enter sends" description="Off: Enter adds a newline; use the send button.">
+                    <Toggle
+                      checked={ui.enterToSend}
+                      onChange={(enterToSend) => onUiChange({ enterToSend })}
+                    />
+                  </Row>
+                  <Row title="Composer max height" description="How tall the prompt bar grows before scrolling.">
+                    <Slider
+                      value={ui.composerMaxHeight}
+                      min={72}
+                      max={320}
+                      step={4}
+                      unit="px"
+                      onChange={(composerMaxHeight) => onUiChange({ composerMaxHeight })}
+                    />
+                  </Row>
+                </Group>
+                <Group title="Messages">
+                  <Row title="Chat font size" description="Also available under Appearance.">
+                    <Slider
+                      value={ui.chatFontSize}
+                      min={11}
+                      max={20}
+                      step={0.5}
+                      unit="px"
+                      onChange={(chatFontSize) => onUiChange({ chatFontSize })}
+                    />
+                  </Row>
+                </Group>
+              </>
+            )}
+
+            {section === "tools" && (
+              <>
+                {TOOL_CATEGORY_META.map((category) => {
+                  const tools = TOOL_SPECS.filter((tool) => tool.category === category.id);
+                  if (tools.length === 0) return null;
+                  const enabled = ui.toolPermissions[category.id] !== false;
+                  return (
+                    <Group key={category.id} title={category.label}>
+                      <Row
+                        title={`${tools.length} tool${tools.length === 1 ? "" : "s"}`}
+                        description={enabled ? "Allowed by Agent permissions." : "Blocked by Agent permissions."}
+                      >
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[9px] uppercase tracking-wide ${
+                            enabled ? "bg-success/10 text-success" : "bg-danger/10 text-danger"
+                          }`}
+                        >
+                          {enabled ? "on" : "off"}
+                        </span>
+                      </Row>
+                      {tools.map((tool) => (
+                        <Row
+                          key={tool.name}
+                          title={tool.name.replaceAll("_", " ")}
+                          description={tool.description}
+                        />
+                      ))}
+                    </Group>
+                  );
+                })}
+              </>
+            )}
+
+            {section === "dashboard" && (
+              <>
+                <Group title="Today">
+                  <div className="grid grid-cols-3 gap-2 p-3">
+                    {[
+                      { label: "Requests", value: today.requests },
+                      { label: "Input", value: today.input },
+                      { label: "Output", value: today.output },
+                    ].map((stat) => (
+                      <div key={stat.label} className="rounded-xl bg-app px-2.5 py-2">
+                        <p className="text-[9px] uppercase tracking-wide text-faint">{stat.label}</p>
+                        <p className="mt-0.5 text-[14px] font-semibold tabular-nums text-ink">
+                          {formatTokens(stat.value)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </Group>
+                <Group title="All time">
+                  <Row title="Total tokens" description="Input + output recorded on this device.">
+                    <span className="text-[12px] font-medium tabular-nums text-ink">
+                      {formatTokens(usage.input + usage.output)}
+                    </span>
+                  </Row>
+                  <Row title="Requests" description="Completed assistant replies.">
+                    <span className="text-[12px] font-medium tabular-nums text-ink">
+                      {usage.requests}
+                    </span>
+                  </Row>
+                </Group>
+                <Group title="Recent">
+                  {usage.recent.length === 0 ? (
+                    <Row title="Nothing recorded yet" description="Send a message to start tracking usage." />
+                  ) : (
+                    usage.recent.slice(0, 8).map((entry) => (
+                      <Row
+                        key={`${entry.at}-${entry.model}`}
+                        title={entry.model || "model"}
+                        description={new Date(entry.at).toLocaleString()}
+                      >
+                        <span className="text-[10.5px] tabular-nums text-secondary">
+                          ↑{formatTokens(entry.input)} ↓{formatTokens(entry.output)}
+                        </span>
+                      </Row>
+                    ))
+                  )}
+                </Group>
+                <Group title="Reset">
+                  <Row title="Clear usage history" description="Only affects this device.">
+                    <QuietButton
+                      onClick={() => {
+                        resetUsage();
+                        setUsageTick((value) => value + 1);
+                      }}
+                    >
+                      Reset
+                    </QuietButton>
+                  </Row>
+                </Group>
+              </>
+            )}
+
+            {section === "shortcuts" && (
+              <Group title="Keyboard">
+                {[
+                  ["Enter", "Send the message (when Enter sends is on)"],
+                  ["Shift + Enter", "Insert a newline"],
+                  ["Tab", "Move between controls"],
+                  ["Esc", "Close menus and sheets"],
+                ].map(([keys, label]) => (
+                  <Row key={keys} title={label}>
+                    <span className="rounded bg-app px-2 py-0.5 font-mono text-[10px] text-secondary">
+                      {keys}
+                    </span>
+                  </Row>
+                ))}
+              </Group>
+            )}
+
+            {section === "data" && (
+              <>
+                <Group title="Local data">
+                  <Row title="Chats" description={`${loadSessions().length} saved conversations.`}>
+                    <QuietButton
+                      onClick={() => {
+                        onClearChats();
+                        setDataMsg("Chats cleared.");
+                      }}
+                    >
+                      Clear
+                    </QuietButton>
+                  </Row>
+                  <Row title="Notes" description={`${loadNotes().length} saved notes.`}>
+                    <QuietButton
+                      onClick={() => {
+                        clearNotes();
+                        setDataMsg("Notes cleared.");
+                      }}
+                    >
+                      Clear
+                    </QuietButton>
+                  </Row>
+                  <Row title="Settings" description="Providers, appearance and permissions.">
+                    <QuietButton
+                      danger
+                      onClick={() => {
+                        onResetSettings();
+                        setDataMsg("Settings reset to defaults.");
+                      }}
+                    >
+                      Reset
+                    </QuietButton>
+                  </Row>
+                </Group>
+                {account && (
+                  <Group title="Cloud account">
+                    <Row
+                      title="Delete synced data"
+                      description="Chats, settings, keys and plugin connections in your account. Device copies stay."
+                    >
+                      <QuietButton
+                        danger
+                        onClick={() => {
+                          if (!window.confirm("Delete all synced data from your account? This cannot be undone.")) return;
+                          void deleteAllCloudData().then(
+                            () => setDataMsg("Synced data deleted."),
+                            (error) => setDataMsg(error instanceof Error ? error.message : String(error)),
+                          );
+                        }}
+                      >
+                        Delete
+                      </QuietButton>
+                    </Row>
+                  </Group>
+                )}
+                {dataMsg && (
+                  <p className="px-1 text-[10.5px] leading-4 text-muted">{dataMsg}</p>
+                )}
+              </>
+            )}
+
+            {section === "plugins" && (
+              <>
+                <Group title="GitHub">
+                  {githubLogin ? (
+                    <Row
+                      title={`Connected as ${githubLogin}`}
+                      description="The agent can list repositories and issues, and create issues."
+                    >
+                      <QuietButton
+                        onClick={() => {
+                          disconnectGitHub();
+                          setGithubLogin(null);
+                          setGithubNotice("GitHub disconnected.");
+                        }}
+                      >
+                        Disconnect
+                      </QuietButton>
+                    </Row>
+                  ) : (
+                    <Row
+                      title="Personal access token"
+                      description="Fine-grained token with repository metadata and issues access."
+                      stacked
+                    >
+                      <div className="flex w-full items-center gap-2">
+                        <input
+                          type="password"
+                          value={githubToken}
+                          onChange={(event) => setGithubToken(event.target.value)}
+                          placeholder="github_pat_…"
+                          autoComplete="off"
+                          className={inputClass}
+                        />
+                        <button
+                          type="button"
+                          disabled={!githubToken.trim() || githubBusy}
+                          onClick={() => {
+                            setGithubBusy(true);
+                            setGithubError("");
+                            setGithubNotice("");
+                            void connectGitHub(githubToken)
+                              .then(
+                                (login) => {
+                                  setGithubLogin(login);
+                                  setGithubToken("");
+                                  setGithubNotice(`Connected as ${login}.`);
+                                },
+                                (error) =>
+                                  setGithubError(
+                                    error instanceof Error ? error.message : String(error),
+                                  ),
+                              )
+                              .finally(() => setGithubBusy(false));
+                          }}
+                          className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+                        >
+                          {githubBusy ? "Connecting…" : "Connect"}
+                        </button>
+                      </div>
+                    </Row>
+                  )}
+                  {githubError && (
+                    <p className="px-2 pb-2 text-[10.5px] leading-4 text-danger">{githubError}</p>
+                  )}
+                  {githubNotice && (
+                    <p className="px-2 pb-2 text-[10.5px] leading-4 text-success">
+                      {githubNotice}
+                    </p>
+                  )}
+                </Group>
+                <Group title="Desktop integrations">
+                  {[
+                    ["Gmail", "Native mail access"],
+                    ["Spotify", "Loopback OAuth login"],
+                    ["Google Calendar", "Loopback OAuth login"],
+                    ["FreeCAD", "Local CAD bridge"],
+                    ["Higgsfield", "Desktop key storage"],
+                    ["MCP servers", "Local process bridge"],
+                  ].map(([name, reason]) => (
+                    <Row key={name} title={name} description={reason}>
+                      <span className="rounded-full bg-app px-2 py-0.5 text-[9px] uppercase tracking-wide text-faint">
+                        Desktop
+                      </span>
+                    </Row>
+                  ))}
+                </Group>
+                <p className="px-1 text-[10.5px] leading-4 text-faint">
+                  Only integrations that can run inside a phone webview are enabled here. The
+                  desktop app keeps the rest.
+                </p>
+              </>
+            )}
+
+            {section === "about" && (
+              <>
+                <div className="flex items-center gap-3 rounded-xl border border-line bg-panel/40 p-4">
+                  <img src={appIcon} alt="" className="h-11 w-11 rounded-xl object-contain" />
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-medium text-ink">Struct Mobile</p>
+                    <p className="text-[11px] text-faint">v0.1.0 · React + Tauri 2</p>
+                  </div>
+                </div>
+                <Group title="Build">
+                  <Row title="Frontend" description="React 19 · Vite · Tailwind CSS 4" />
+                  <Row title="Shell" description="Tauri 2 (Rust) for Android, iOS, macOS, Windows and Linux" />
+                  <Row title="Composer UI" description="Shared with the Struct desktop app" />
+                </Group>
+                <Group title="Links">
+                  {[
+                    ["GitHub repository", "https://github.com/madhusudhan-rgb/StructMobile"],
+                    ["Struct desktop", "https://github.com/Lumorix-studios/Struct"],
+                  ].map(([label, href]) => (
+                    <a
+                      key={href}
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-secondary transition hover:bg-panel"
+                    >
+                      {label}
+                      <span aria-hidden className="text-faint">↗</span>
+                    </a>
+                  ))}
+                </Group>
+                <p className="px-1 text-[10px] leading-4 text-faint">
+                  The account and settings row are shared with the Struct desktop app through
+                  the same Supabase project.
+                </p>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

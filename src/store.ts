@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS, PROVIDERS } from "./providers";
-import type { ChatMessage, ProviderSettings } from "./types";
+import type { ChatSession, ProviderSettings } from "./types";
 
 const SETTINGS_KEY = "struct-mobile.settings.v1";
 const NOTES_KEY = "struct-mobile.notes.v1";
@@ -11,6 +11,9 @@ export function loadSettings(): ProviderSettings {
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ProviderSettings>;
     const merged = { ...DEFAULT_SETTINGS, ...parsed };
+    // `gemini` was renamed to `google` when the preset list matched desktop.
+    if (merged.providerId === "gemini") merged.providerId = "google";
+    if (typeof merged.keyOptional !== "boolean") merged.keyOptional = false;
     if (!PROVIDERS.some((provider) => provider.id === merged.providerId)) {
       merged.providerId = DEFAULT_SETTINGS.providerId;
     }
@@ -49,12 +52,7 @@ export function clearNotes(): void {
   localStorage.removeItem(NOTES_KEY);
 }
 
-export interface MobileSession {
-  id: string;
-  title: string;
-  messages: ChatMessage[];
-  updatedAt: number;
-}
+export type MobileSession = ChatSession;
 
 export function loadSessions(): MobileSession[] {
   try {

@@ -7,44 +7,79 @@ export const PROVIDERS = [
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
-  },
-  {
-    id: "groq",
-    label: "Groq",
-    baseUrl: "https://api.groq.com/openai/v1",
-    model: "llama-3.3-70b-versatile",
+    keyOptional: false,
   },
   {
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
     model: "meta-llama/llama-3.3-70b-instruct",
+    keyOptional: false,
   },
   {
-    id: "gemini",
-    label: "Gemini",
+    id: "groq",
+    label: "Groq",
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "llama-3.1-8b-instant",
+    keyOptional: false,
+  },
+  {
+    id: "nvidia",
+    label: "NVIDIA NIM",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    model: "",
+    keyOptional: false,
+  },
+  {
+    id: "google",
+    label: "Google Gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "gemini-2.0-flash",
+    keyOptional: false,
   },
   {
     id: "ollama",
     label: "Ollama",
     baseUrl: "http://127.0.0.1:11434/v1",
     model: "llama3.2",
+    keyOptional: true,
+  },
+  {
+    id: "llamacpp",
+    label: "llama.cpp",
+    baseUrl: "http://127.0.0.1:18080/v1",
+    model: "local",
+    keyOptional: true,
+  },
+  {
+    id: "freellmapi",
+    label: "FreeLLMAPI",
+    baseUrl: "http://127.0.0.1:3001/v1",
+    model: "auto",
+    keyOptional: true,
   },
   {
     id: "custom",
     label: "Custom",
     baseUrl: "",
     model: "",
+    keyOptional: false,
   },
 ] as const;
+
+/** Lookup used by the history sidebar; unknown ids fall back to the id. */
+export function providerById(id: string) {
+  const found = PROVIDERS.find((provider) => provider.id === id);
+  if (found) return found;
+  return { id, label: id, baseUrl: "", model: "", keyOptional: false };
+}
 
 export const DEFAULT_SETTINGS: ProviderSettings = {
   providerId: "openai",
   baseUrl: "https://api.openai.com/v1",
   model: "gpt-4o-mini",
   apiKey: "",
+  keyOptional: false,
   systemPrompt:
     "You are Struct, a helpful mobile agent. Keep answers short and use the available tools when they make a task easier. Ask before doing anything risky.",
   temperature: 0.7,
@@ -93,7 +128,44 @@ function toApiMessages(messages: ChatMessage[], systemPrompt: string) {
         })),
       });
     } else {
-      out.push({ role: message.role, content: message.content });
+      const attachments = message.attachments ?? [];
+      const textFiles = attachments
+        .filter((attachment) => (attachment.kind === "text" || attachment.kind === "pdf") && attachment.data)
+        .map((attachment) => `Attached file "${attachment.name}":\n${attachment.data}`);
+      const media = attachments.filter(
+        (attachment) =>
+          (attachment.kind === "image" || attachment.kind === "video") && attachment.data,
+      );
+      const unreadable = attachments
+        .filter(
+          (attachment) =>
+            attachment.kind === "other" ||
+            ((attachment.kind === "image" || attachment.kind === "video") && !attachment.data),
+        )
+        .map((attachment) => attachment.name);
+      const text = [
+        message.content,
+        ...textFiles,
+        unreadable.length > 0
+          ? `(Attached but not readable by the model: ${unreadable.join(", ")})`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      if (media.length > 0) {
+        out.push({
+          role: message.role,
+          content: [
+            { type: "text", text: text || "See the attached media." },
+            ...media.map((attachment) => ({
+              type: "image_url",
+              image_url: { url: attachment.data },
+            })),
+          ],
+        });
+      } else {
+        out.push({ role: message.role, content: text });
+      }
     }
   }
   return out;
@@ -113,6 +185,8 @@ function toApiTools(tools: ToolSpec[]) {
 export interface StreamResult {
   content: string;
   toolCalls: ToolCall[];
+  /** Provider-reported (or estimated) token usage for this reply. */
+  usage?: { input: number; output: number };
 }
 
 /**
@@ -129,7 +203,9 @@ export async function streamChat(opts: {
 }): Promise<StreamResult> {
   const { settings } = opts;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (settings.apiKey.trim()) headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  if (settings.apiKey.trim() && !settings.keyOptional) {
+    headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  }
   if (settings.providerId === "openrouter") {
     headers["HTTP-Referer"] = "https://struct.mobile";
     headers["X-Title"] = "Struct Mobile";
@@ -143,6 +219,7 @@ export async function streamChat(opts: {
       model: settings.model,
       messages: toApiMessages(opts.messages, settings.systemPrompt),
       stream: true,
+      stream_options: { include_usage: true },
       temperature: settings.temperature,
       ...(opts.tools.length > 0
         ? { tools: toApiTools(opts.tools), tool_choice: "auto" }
@@ -161,6 +238,7 @@ export async function streamChat(opts: {
   const decoder = new TextDecoder();
   let buffer = "";
   let content = "";
+  let usage: { input: number; output: number } | undefined;
   const pending: Array<{ id: string; name: string; args: string }> = [];
 
   while (true) {
@@ -186,6 +264,7 @@ export async function streamChat(opts: {
             }>;
           };
         }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       try {
         chunk = JSON.parse(data);
@@ -193,6 +272,12 @@ export async function streamChat(opts: {
         continue; // partial JSON line
       }
       const delta = chunk.choices?.[0]?.delta;
+      if (chunk.usage) {
+        usage = {
+          input: Number(chunk.usage.prompt_tokens) || 0,
+          output: Number(chunk.usage.completion_tokens) || 0,
+        };
+      }
       if (delta?.content) {
         content += delta.content;
         opts.onText(delta.content);
@@ -216,5 +301,13 @@ export async function streamChat(opts: {
         name: call.name,
         args: parseArgs(call.args),
       })),
+    // Some local/compatible servers omit usage: estimate from the payload.
+    usage:
+      usage ?? {
+        input: Math.ceil(
+          JSON.stringify(toApiMessages(opts.messages, settings.systemPrompt)).length / 4,
+        ),
+        output: Math.ceil(content.length / 4),
+      },
   };
 }
