@@ -6,6 +6,7 @@ import { addReminder, cancelReminder, loadReminders } from "../reminders";
 import { rustDeviceInfo } from "../rust";
 import { forgetFact, loadFacts, rememberFact } from "../memory";
 import { createCalendarEvent, createDocument } from "../artifacts";
+import { connectorRequest } from "../connectors";
 import type { SwarmAgentSpec } from "../swarm";
 
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
@@ -243,6 +244,21 @@ const BASE_TOOL_SPECS: ToolSpec[] = [
       ["number"],
     ),
   },
+  {
+    name: "connector_request",
+    category: "network",
+    description:
+      "Call a connected OAuth service's API. Use the connector id/name from Settings → Plugins, a path (e.g. /v1/messages) and optional method/body.",
+    parameters: object(
+      {
+        connector: { type: "string", description: "Connector id or name." },
+        path: { type: "string", description: "Path on the service's API base, or a full URL." },
+        method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+        body: { type: "string", description: "JSON body for writes." },
+      },
+      ["connector", "path"],
+    ),
+  },
 ];
 
 /** Built-in device tools plus the connected-service plugins. */
@@ -426,6 +442,13 @@ export async function executeTool(
           await native.openExternal(`sms:${number}${body ? `?body=${encodeURIComponent(body)}` : ""}`),
         );
       }
+      case "connector_request":
+        return ok(
+          await connectorRequest(String(args.connector ?? ""), String(args.path ?? ""), {
+            method: args.method ? String(args.method) : undefined,
+            body: args.body ? String(args.body) : undefined,
+          }),
+        );
       default:
         if (isGitHubTool(name)) return executeGitHubTool(name, args);
         return { ok: false, output: `Unknown tool: ${name}` };

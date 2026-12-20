@@ -239,7 +239,7 @@ export default function ChatHistorySidebar({
       }`}
     >
       {isOpen && (
-        <div className="flex h-full w-full flex-col">
+        <div className="flex h-full w-full flex-col border-s border-line-strong">
           {/* Menus — relocated from the removed top bar */}
           
           <div ref={menuRef} className="relative flex shrink-0 items-center gap-0.5 px-1.5 pt-2">
@@ -281,7 +281,7 @@ export default function ChatHistorySidebar({
                       item.action();
                       setOpenMenu(null);
                     }}
-                    className="flex w-full items-center justify-between rounded-[3px] px-2.5 py-[5px] text-left text-[12.5px] text-[var(--text-primary)] transition-colors hover:bg-(--fill-2) hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex w-full bg-(--fill-3) items-center justify-between rounded-[3px] px-2.5 py-[5px] text-left text-[12.5px] text-[var(--text-primary)] transition-colors hover:bg-(--fill-2) hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <span>{item.label}</span>
                     {item.shortcut && (

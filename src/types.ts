@@ -31,6 +31,8 @@ export interface ChatMessage {
   durationMs?: number;
   /** The user refused this tool call. */
   denied?: boolean;
+  /** The user's rating of this reply. */
+  feedback?: "up" | "down";
   /** Model that produced this reply (for the info row). */
   model?: string;
   /** Provider id that produced this reply (for the brand mark). */

@@ -19,6 +19,8 @@ import AgentRelay from "./components/AgentRelay";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
 import { openExternal, tapHaptic } from "./tools/native";
+import ScrambledText from '../src/component/ScrambledText';
+
 import {
   IoAlarmOutline,
   IoArrowDown,
@@ -32,6 +34,7 @@ import {
   IoExpandOutline,
   IoImageOutline,
   IoInformationCircleOutline,
+  IoMenu,
   IoSettingsOutline,
   IoThumbsDownSharp,
   IoThumbsUpSharp,
@@ -40,7 +43,6 @@ import {
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
 // import appIcon from "./assets/images/icon.png";
 import ThinkingIndicator from "./components/ThinkingIndicator";
-import BlurText from "./components/BlurText";
 import Markdown from "./components/Markdown";
 import BrandMark from "./components/BrandMark";
 import { brandForAgent } from "./agentBrand";
@@ -76,7 +78,13 @@ import { mergeCloudSessions } from "./chatSync";
 const EMPTY_MESSAGES: ChatMessage[] = [];
 
 /** Action row under an assistant reply (copy, feedback, details). */
-function MessageActions({ message }: { message: ChatMessage }) {
+function MessageActions({
+  message,
+  onFeedback,
+}: {
+  message: ChatMessage;
+  onFeedback: (id: string, value: "up" | "down") => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
 
@@ -124,18 +132,24 @@ function MessageActions({ message }: { message: ChatMessage }) {
         </button>
         <button
           type="button"
-          onClick={() => feedback("good")}
+          onClick={() => onFeedback(message.id, "up")}
           aria-label="Good response"
+          aria-pressed={message.feedback === "up"}
           title="Good response"
-          className={action}
+          className={`${action} ${message.feedback === "up" ? "text-success" : ""}`}
         >
           <IoThumbsUpSharp size={13} />
         </button>
         <button
           type="button"
-          onClick={() => feedback("bad")}
+          onClick={() => onFeedback(message.id, "down")}
           aria-label="Bad response"
+          aria-pressed={message.feedback === "down"}
           title="Bad response"
+          className={`${action} ${message.feedback === "down" ? "text-danger" : ""}`}
+        >
+          <IoThumbsDownSharp size={13} />
+        </button>
           className={action}
         >
           <IoThumbsDownSharp size={13} />
@@ -206,7 +220,7 @@ function MessageRow({
     if (!message.content.trim() && !message.streaming && !message.toolCalls?.length) return null;
     return (
       <div className="msg-in max-w-[92%] break-words text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink [overflow-wrap:anywhere]">
-        <div className="mb-1 flex items-center gap-1.5">
+        <div className="mb-1 my-4 flex items-center gap-1.5">
           <BrandMark
             brand={brandForAgent(message.provider ?? "openai", message.model ?? "")}
             name={message.model ?? "Agent"}
@@ -954,10 +968,19 @@ export default function App() {
         </div>
       )}
       <header className="safe-top flex items-center gap-2 px-4 pb-2">
+        <button
+          type="button"
+          onClick={() => setHistoryOpen((open) => !open)}
+          aria-label="Chat history"
+          title="Chat history"
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
+        >
+          <IoMenu/>
+        </button>
         <BrandMark
           brand={brandForAgent(settings.providerId, settings.model)}
           name={settings.model || "Agent"}
-          size={16}
+          size={21}
         />
         {/* <img
           src={appIcon}
@@ -970,22 +993,7 @@ export default function App() {
             {settings.model || "No model selected"}
           </p> 
         </div>
-        <button
-          type="button"
-          onClick={() => setHistoryOpen((open) => !open)}
-          aria-label="Chat history"
-          title="Chat history"
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M4 6h16M4 12h16M4 18h10"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+        
         <button
           type="button"
           onClick={() => setAccountOpen(true)}
@@ -1023,7 +1031,8 @@ export default function App() {
       <main className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {messages.length === 0 ? (
           <div className="msg-in flex h-full flex-col items-center justify-center px-4 text-center">
-            <BlurText
+            
+            {/* <BlurText
               text="Ready to start working?"
               className="justify-center text-[22px] font-semibold"
               animateBy="words"
@@ -1032,7 +1041,21 @@ export default function App() {
               stepDuration={0.35}
               blur={10}
               distance={36}
-            />
+            /> */}
+                <ScrambledText
+              className="scrambled-text-demo"
+              effect="lift"
+              radius={400}
+              strength={1}
+              trail={0.6}
+              duration={2.2}
+              speed={0.5}
+              scrambleChars=".:.:"
+              clickBurst
+              intro
+            >
+              The sky is the limit here.
+            </ScrambledText>
             <p className="mt-1.5 max-w-xs text-[11.5px] leading-5 text-muted">
              
             </p>
@@ -1264,7 +1287,7 @@ export default function App() {
             className={`w-full ${uiSettings.customComposerBackground ? "composer-custom" : ""}`}
           />
           <p className="pb-1 pt-1 mx-5 text-[9px] text-faint">
-            verify important info
+            Ai can make mistakes. Verify important info
           </p>
         </div>
       </footer>

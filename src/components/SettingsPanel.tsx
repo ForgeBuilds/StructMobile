@@ -12,6 +12,7 @@ import {
   IoHardwareChipOutline,
   IoInformationCircleOutline,
   IoKeypadOutline,
+  IoLinkOutline,
   IoOpenOutline,
   IoPersonCircleOutline,
   IoShieldCheckmarkOutline,
@@ -32,6 +33,15 @@ import { connectGitHub, disconnectGitHub, githubAuth } from "../plugins";
 import { fetchRemoteKey, removeRemoteKey, saveRemoteKey } from "../lib/byok";
 import { toDesktopProvider } from "../lib/cloudSync";
 import { forgetFact, loadFacts } from "../memory";
+import {
+  addConnector,
+  beginAuth,
+  completeAuth,
+  loadConnectors,
+  removeConnector,
+  setConnectorToken,
+} from "../connectors";
+import { openExternal } from "../tools/native";
 import appIcon from "../assets/images/icon.png";
 
 type SectionId =
@@ -42,6 +52,7 @@ type SectionId =
   | "chat"
   | "tools"
   | "plugins"
+  | "connectors"
   | "dashboard"
   | "shortcuts"
   | "data"
@@ -64,6 +75,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "chat", label: "Chat & Composer", hint: "Sending, approvals and the prompt bar", labelKey: "settings.chat", hintKey: "settings.hintChat", group: "Workspace", icon: <IoChatbubblesOutline size={16} /> },
   { id: "tools", label: "Device tools", hint: "What the agent can do on this phone", labelKey: "settings.deviceTools", hintKey: "settings.hintTools", group: "Workspace", icon: <IoFlashOutline size={16} /> },
   { id: "plugins", label: "Plugins", hint: "Connected services and integrations", labelKey: "settings.labelPlugins", hintKey: "settings.hintPlugins", group: "Workspace", icon: <IoExtensionPuzzle size={16} /> },
+  { id: "connectors", label: "Connectors", hint: "OAuth apps, tokens and service links", labelKey: "settings.connectors", hintKey: "settings.hintConnectors", group: "Workspace", icon: <IoLinkOutline size={16} /> },
   { id: "shortcuts", label: "Shortcuts", hint: "Keys and gestures at a glance", labelKey: "settings.shortcuts", hintKey: "settings.hintShortcuts", group: "Workspace", icon: <IoKeypadOutline size={16} /> },
   { id: "ai", label: "AI Providers", hint: "Provider, endpoint, model and key", labelKey: "settings.aiProviders", hintKey: "settings.hintAi", group: "AI", icon: <IoHardwareChipOutline size={16} /> },
   { id: "agent", label: "Agent", hint: "Approvals and tool permissions", labelKey: "settings.agent", hintKey: "settings.hintAgent", group: "AI", icon: <IoGlobe size={16} /> },
@@ -417,6 +429,21 @@ export default function SettingsPanel({
   const [keyState, setKeyState] = useState<"none" | "checking" | "stored">("none");
   const [keyMsg, setKeyMsg] = useState("");
   const [memoryVersion, setMemoryVersion] = useState(0);
+  const [connectorsVersion, setConnectorsVersion] = useState(0);
+  const [connectorDraft, setConnectorDraft] = useState({
+    name: "",
+    authUrl: "",
+    tokenUrl: "",
+    clientId: "",
+    scopes: "",
+    baseUrl: "",
+    redirectUri: "",
+  });
+  const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [tokenTarget, setTokenTarget] = useState<string | null>(null);
+  const [tokenDrafts, setTokenDrafts] = useState<Record<string, string>>({});
+  const [callbackDrafts, setCallbackDrafts] = useState<Record<string, string>>({});
+  const [connectorMsg, setConnectorMsg] = useState("");
   const { t, language } = useTranslation();
   void usageTick;
 
@@ -446,7 +473,55 @@ export default function SettingsPanel({
   if (!open) return null;
 
   const facts = loadFacts();
+  const connectors = loadConnectors();
   void memoryVersion;
+  void connectorsVersion;
+
+  const addOAuthConnector = () => {
+    const name = connectorDraft.name.trim();
+    const authUrl = connectorDraft.authUrl.trim();
+    const tokenUrl = connectorDraft.tokenUrl.trim();
+    const clientId = connectorDraft.clientId.trim();
+    if (!name || !authUrl || !tokenUrl || !clientId) {
+      setConnectorMsg("Name, authorization URL, token URL and client ID are required.");
+      return;
+    }
+    addConnector({
+      name,
+      authUrl,
+      tokenUrl,
+      clientId,
+      scopes: connectorDraft.scopes.trim(),
+      baseUrl: connectorDraft.baseUrl.trim(),
+      redirectUri: connectorDraft.redirectUri.trim() || undefined,
+    });
+    setConnectorDraft({ name: "", authUrl: "", tokenUrl: "", clientId: "", scopes: "", baseUrl: "", redirectUri: "" });
+    setConnectorMsg(`Added ${name}.`);
+    setConnectorsVersion((value) => value + 1);
+  };
+
+  const startConnectorAuth = async (id: string) => {
+    try {
+      const url = await beginAuth(id);
+      setConnectingId(id);
+      setConnectorMsg("");
+      await openExternal(url);
+    } catch (error) {
+      setConnectorMsg(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const finishConnectorAuth = async (id: string) => {
+    try {
+      await completeAuth(id, callbackDrafts[id] ?? "");
+      setConnectorMsg("Connector connected.");
+      setConnectingId(null);
+      setCallbackDrafts((prev) => ({ ...prev, [id]: "" }));
+      setConnectorsVersion((value) => value + 1);
+    } catch (error) {
+      setConnectorMsg(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   /** Persist the provider key in the account (never on disk when signed in). */
   const saveKeyToAccount = async () => {
@@ -1269,6 +1344,169 @@ export default function SettingsPanel({
               </>
             )}
 
+            {section === "connectors" && (
+              <>
+                <Group title="OAuth connectors">
+                  {connectors.map((connector) => (
+                    <div key={connector.id}>
+                      <Row
+                        title={connector.name}
+                        description={
+                          connector.tokens
+                            ? "Connected · the agent can call this API."
+                            : `Redirect URI: ${connector.redirectUri}`
+                        }
+                      >
+                        {connector.tokens ? (
+                          <QuietButton
+                            onClick={() => {
+                              removeConnector(connector.id);
+                              setConnectorsVersion((value) => value + 1);
+                            }}
+                          >
+                            Disconnect
+                          </QuietButton>
+                        ) : (
+                          <>
+                            <QuietButton
+                              onClick={() =>
+                                setTokenTarget(tokenTarget === connector.id ? null : connector.id)
+                              }
+                            >
+                              Use token
+                            </QuietButton>
+                            <QuietButton onClick={() => void startConnectorAuth(connector.id)}>
+                              Connect
+                            </QuietButton>
+                          </>
+                        )}
+                      </Row>
+                      {!connector.tokens && tokenTarget === connector.id && (
+                        <Row
+                          title="Paste an access token"
+                          description="Stored on this device. Useful when you already have a token."
+                          stacked
+                        >
+                          <div className="flex w-full items-center gap-2">
+                            <input
+                              type="password"
+                              value={tokenDrafts[connector.id] ?? ""}
+                              onChange={(event) =>
+                                setTokenDrafts((prev) => ({
+                                  ...prev,
+                                  [connector.id]: event.target.value,
+                                }))
+                              }
+                              placeholder="ya29.…"
+                              autoComplete="off"
+                              className={inputClass}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try {
+                                  setConnectorToken(
+                                    connector.id,
+                                    tokenDrafts[connector.id] ?? "",
+                                  );
+                                  setTokenTarget(null);
+                                  setConnectorMsg("Token saved.");
+                                  setConnectorsVersion((value) => value + 1);
+                                } catch (error) {
+                                  setConnectorMsg(
+                                    error instanceof Error ? error.message : String(error),
+                                  );
+                                }
+                              }}
+                              className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[11.5px] font-medium text-on-accent"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </Row>
+                      )}
+                      {!connector.tokens && connectingId === connector.id && (
+                        <Row
+                          title="Finish sign-in"
+                          description="Paste the redirect URL (or the code) from the browser."
+                          stacked
+                        >
+                          <div className="flex w-full items-center gap-2">
+                            <input
+                              value={callbackDrafts[connector.id] ?? ""}
+                              onChange={(event) =>
+                                setCallbackDrafts((prev) => ({
+                                  ...prev,
+                                  [connector.id]: event.target.value,
+                                }))
+                              }
+                              placeholder="http://127.0.0.1:43821/callback?code=…"
+                              className={inputClass}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void finishConnectorAuth(connector.id)}
+                              className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[11.5px] font-medium text-on-accent"
+                            >
+                              Finish
+                            </button>
+                          </div>
+                        </Row>
+                      )}
+                    </div>
+                  ))}
+                  {connectors.length === 0 && (
+                    <Row
+                      title="No connectors yet"
+                      description="Add one below with credentials from your own OAuth app."
+                    />
+                  )}
+                </Group>
+                <Group title="Add a connector">
+                  {(
+                    [
+                      ["name", "Name"],
+                      ["authUrl", "Authorization URL"],
+                      ["tokenUrl", "Token URL"],
+                      ["clientId", "Client ID"],
+                      ["scopes", "Scopes (space separated)"],
+                      ["baseUrl", "API base URL"],
+                      ["redirectUri", "Redirect URI (optional)"],
+                    ] as Array<[keyof typeof connectorDraft, string]>
+                  ).map(([field, label]) => (
+                    <Row key={field} title={label} stacked>
+                      <input
+                        value={connectorDraft[field]}
+                        onChange={(event) =>
+                          setConnectorDraft((prev) => ({ ...prev, [field]: event.target.value }))
+                        }
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        className={inputClass}
+                      />
+                    </Row>
+                  ))}
+                  <Row
+                    title="Redirect URI"
+                    description="Register it on your OAuth app. Defaults to http://127.0.0.1:43821/callback."
+                  />
+                  <div className="px-3 pb-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={addOAuthConnector}
+                      className="rounded-lg bg-accent px-3 py-2 text-[11.5px] font-medium text-on-accent"
+                    >
+                      Add connector
+                    </button>
+                    {connectorMsg && (
+                      <p className="mt-1.5 text-[10.5px] leading-4 text-muted">{connectorMsg}</p>
+                    )}
+                  </div>
+                </Group>
+              </>
+            )}
+
             {section === "plugins" && (
               <>
                 <Group title="GitHub">
@@ -1338,6 +1576,11 @@ export default function SettingsPanel({
                       {githubNotice}
                     </p>
                   )}
+                </Group>
+                <Group title="Connectors">
+                  <Row title="OAuth connectors" description="Link services with your own OAuth app or a pasted token.">
+                    <QuietButton onClick={() => setSection("connectors")}>Open</QuietButton>
+                  </Row>
                 </Group>
                 <Group title="On this phone">
                   {[

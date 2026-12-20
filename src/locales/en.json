@@ -813,5 +813,7 @@
   "permission.mcp": "MCP servers",
   "permission.mcpDesc": "Tools provided by the MCP servers you connected.",
   "settings.deviceTools": "Device tools",
-  "settings.hintTools": "What the agent can do on this phone"
+  "settings.hintTools": "What the agent can do on this phone",
+  "settings.connectors": "Connectors",
+  "settings.hintConnectors": "OAuth apps, tokens and service links"
 }
