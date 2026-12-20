@@ -27,6 +27,8 @@ export interface ChatMessage {
   streaming?: boolean;
   /** Model that produced this reply (for the info row). */
   model?: string;
+  /** Provider id that produced this reply (for the brand mark). */
+  provider?: string;
   /** Token usage for this reply (for the info row). */
   usage?: { input: number; output: number };
 }

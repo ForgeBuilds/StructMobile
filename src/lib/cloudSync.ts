@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from "./supabase";
-import type { ProviderSettings } from "../types";
+import type { ChatSession, ProviderSettings } from "../types";
+import { toDesktopMessage, type CloudChatRow } from "../chatSync";
 
 /**
  * Cloud account data shared with the Struct desktop app (same Supabase
@@ -73,8 +74,51 @@ export async function pushCloudSettings(settings: ProviderSettings): Promise<boo
   return !error;
 }
 
-/** The BYOK providers served by the `api-keys` edge function (mirrors desktop). */
-const BYOK_PROVIDERS = [
+/** Pull the user's synced chats (same rows the desktop app reads/writes). */
+export async function fetchCloudChats(): Promise<CloudChatRow[]> {
+  const userId = await currentUserId();
+  const sb = supabase();
+  if (!userId || !sb) return [];
+  const { data, error } = await sb
+    .from("chats")
+    .select("id,title,messages,settings,created_at,updated_at")
+    .eq("user_id", userId)
+    .order("updated_at", { ascending: false })
+    .limit(100);
+  if (error || !data) return [];
+  return data as CloudChatRow[];
+}
+
+/** Upsert chats into the shared table, translating messages to the desktop shape. */
+export async function pushCloudChats(sessions: ChatSession[]): Promise<void> {
+  const userId = await currentUserId();
+  const sb = supabase();
+  if (!userId || !sb || sessions.length === 0) return;
+  const rows = sessions.slice(0, 50).map((session) => ({
+    user_id: userId,
+    id: session.id,
+    title: session.title,
+    messages: session.messages.map(toDesktopMessage),
+    settings: session.settings
+      ? { provider: session.settings.provider, model: session.settings.model }
+      : null,
+    created_at: new Date(session.createdAt ?? session.updatedAt).toISOString(),
+    updated_at: new Date(session.updatedAt).toISOString(),
+  }));
+  for (let i = 0; i < rows.length; i += 20) {
+    await sb.from("chats").upsert(rows.slice(i, i + 20), { onConflict: "id" });
+  }
+}
+
+/** Remove one synced chat (deleting a conversation on this device). */
+export async function deleteCloudChat(id: string): Promise<void> {
+  const userId = await currentUserId();
+  const sb = supabase();
+  if (!userId || !sb) return;
+  await sb.from("chats").delete().eq("id", id).eq("user_id", userId);
+}
+
+/** The BYOK providers served by the `api-keys` edge function (mirrors desktop). */const BYOK_PROVIDERS = [
   "openai",
   "openrouter",
   "freellmapi",

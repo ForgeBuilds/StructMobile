@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { runAgent, uid } from "./agent";
 import { loadSessions, loadSettings, saveSessions, saveSettings, type MobileSession } from "./store";
-import { PROVIDERS } from "./providers";
+import { PROVIDERS, transcribeAudio } from "./providers";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
 import { toAttachment } from "./attachments";
@@ -19,10 +19,8 @@ import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
 import { openExternal, tapHaptic } from "./tools/native";
 import {
-  IoAlertCircleOutline,
   IoCopyOutline,
   IoInformationCircleOutline,
-  IoStarOutline,
   IoThumbsDownSharp,
   IoThumbsUpSharp,
 } from "react-icons/io5";
@@ -30,9 +28,12 @@ import AgenticActivity from "./components/AgenticActivity";
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
 import ThinkingIndicator from "./components/ThinkingIndicator";
 import BlurText from "./components/BlurText";
+import BrandMark from "./components/BrandMark";
+import { brandForAgent } from "./agentBrand";
 import AccountSection from "./components/AccountSection";
 import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile } from "./lib/auth";
-import { fetchCloudSettings, fromDesktopProvider, pushCloudSettings } from "./lib/cloudSync";
+import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvider, pushCloudChats, pushCloudSettings } from "./lib/cloudSync";
+import { mergeCloudSessions } from "./chatSync";
 
 const SUGGESTIONS = [
   {
@@ -119,7 +120,7 @@ const markdownComponents = {
 };
 
 /** Desktop-style action row under an assistant reply. */
-function MessageActions({ message, onRate }: { message: ChatMessage; onRate: () => void }) {
+function MessageActions({ message }: { message: ChatMessage }) {
   const [copied, setCopied] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
 
@@ -165,9 +166,6 @@ function MessageActions({ message, onRate }: { message: ChatMessage; onRate: () 
         <button type="button" onClick={() => feedback("bad")} aria-label="Bad response" title="Bad response" className={action}>
           <IoThumbsDownSharp size={13} />
         </button>
-        <button type="button" onClick={() => feedback("report")} aria-label="Report a problem" title="Report a problem" className={action}>
-          <IoAlertCircleOutline size={13} />
-        </button>
         <button
           type="button"
           onClick={() => setShowInfo((value) => !value)}
@@ -177,9 +175,6 @@ function MessageActions({ message, onRate }: { message: ChatMessage; onRate: () 
           className={action}
         >
           <IoInformationCircleOutline size={13} />
-        </button>
-        <button type="button" onClick={onRate} aria-label="Rate Struct" title="Rate Struct" className={action}>
-          <IoStarOutline size={13} />
         </button>
       </div>
       {showInfo && (
@@ -192,55 +187,13 @@ function MessageActions({ message, onRate }: { message: ChatMessage; onRate: () 
   );
 }
 
-/** Small star sheet behind the rate button. */
-function RatingSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [rating, setRating] = useState(0);
-  if (!open) return null;
-  const choose = (stars: number) => {
-    setRating(stars);
-    tapHaptic(12);
-    try {
-      localStorage.setItem(
-        "struct-mobile.rating.v1",
-        JSON.stringify({ stars, at: Date.now() }),
-      );
-    } catch {
-      /* storage unavailable */
-    }
-    void openExternal(
-      `mailto:madhusudhant207@gmail.com?subject=${encodeURIComponent(
-        "Struct Feedback",
-      )}&body=${encodeURIComponent(`Rating: ${stars}/5`)}`,
-    );
-    onClose();
-  };
-  return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/55" onClick={onClose}>
-      <div
-        className="sheet-up safe-bottom w-full rounded-t-3xl border-t border-line-strong bg-elevated p-5"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <p className="text-[14px] font-medium text-ink">Rate Struct</p>
-        <p className="mt-0.5 text-[11px] text-muted">How is the mobile app treating you?</p>
-        <div className="mt-4 flex justify-center gap-1.5">
-          {[1, 2, 3, 4, 5].map((star) => (
-            <button
-              key={star}
-              type="button"
-              onClick={() => choose(star)}
-              aria-label={`Rate ${star} star${star > 1 ? "s" : ""}`}
-              className="p-2 text-[26px] leading-none text-faint transition active:scale-90"
-            >
-              {rating >= star ? "★" : "☆"}
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function MessageRow({ message, onRate }: { message: ChatMessage; onRate: () => void }) {
+function MessageRow({
+  message,
+  showActions = false,
+}: {
+  message: ChatMessage;
+  showActions?: boolean;
+}) {
   if (message.role === "user") {
     return (
       <div className="msg-in ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink">
@@ -274,14 +227,24 @@ function MessageRow({ message, onRate }: { message: ChatMessage; onRate: () => v
     if (!message.content.trim() && !message.streaming) return null;
     return (
       <div className="msg-in max-w-[92%] text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink">
+        <div className="mb-1 flex items-center gap-1.5">
+          <BrandMark
+            brand={brandForAgent(message.provider ?? "openai", message.model ?? "")}
+            name={message.model ?? "Agent"}
+            size={16}
+          />
+          <span className="truncate text-[9.5px] font-medium uppercase tracking-[0.08em] text-faint">
+            {message.model || "agent"}
+          </span>
+        </div>
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
           {message.content}
         </ReactMarkdown>
         {message.streaming && (
           <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle" />
         )}
-        {!message.streaming && message.content.trim().length > 0 && (
-          <MessageActions message={message} onRate={onRate} />
+        {showActions && !message.streaming && message.content.trim().length > 0 && (
+          <MessageActions message={message} />
         )}
       </div>
     );
@@ -289,8 +252,13 @@ function MessageRow({ message, onRate }: { message: ChatMessage; onRate: () => v
   return null;
 }
 
-function renderMessageGroups(messages: ChatMessage[], onRate: () => void): ReactNode[] {
+function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
   const nodes: ReactNode[] = [];
+  // The action row belongs to the final reply, not every intermediate round.
+  const lastAssistantIndex = messages.reduce(
+    (last, message, index) => (message.role === "assistant" ? index : last),
+    -1,
+  );
   for (let i = 0; i < messages.length; ) {
     const message = messages[i];
     if (message.role === 'tool') {
@@ -318,7 +286,9 @@ function renderMessageGroups(messages: ChatMessage[], onRate: () => void): React
         />,
       );
     } else {
-      nodes.push(<MessageRow key={message.id} message={message} onRate={onRate} />);
+      nodes.push(
+        <MessageRow key={message.id} message={message} showActions={i === lastAssistantIndex} />,
+      );
       i += 1;
     }
   }
@@ -369,7 +339,6 @@ export default function App() {
     window.setTimeout(() => setToast(null), 4000);
   };
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [ratingOpen, setRatingOpen] = useState(false);
   const [uiSettings, setUiSettings] = useState<MobileUiSettings>(() => loadUiSettings());
   // Shared account (same Supabase project as the desktop app).
   const [account, setAccount] = useState<NeoUser | null>(null);
@@ -379,6 +348,9 @@ export default function App() {
   const settingsRef = useRef(settings);
   const applyingCloudRef = useRef(false);
   const cloudSyncedRef = useRef(false);
+  /** Chat id → updatedAt already uploaded to the shared `chats` table. */
+  const pushedChatsRef = useRef<Map<string, number>>(new Map());
+  const chatsSyncedRef = useRef(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const approvalRef = useRef<((allow: boolean) => void) | null>(null);
@@ -466,6 +438,44 @@ export default function App() {
     }, 800);
     return () => window.clearTimeout(timer);
   }, [settings, account]);
+
+  // Chats live in the same `chats` table as the desktop app: pull newest-wins
+  // on sign-in, then push local changes back (debounced while streaming).
+  useEffect(() => {
+    chatsSyncedRef.current = false;
+    pushedChatsRef.current = new Map();
+    if (!account) return;
+    let alive = true;
+    void (async () => {
+      const rows = await fetchCloudChats().catch(() => []);
+      if (!alive) return;
+      if (rows.length > 0) {
+        setSessions((prev) => mergeCloudSessions(prev, rows));
+        for (const row of rows) {
+          pushedChatsRef.current.set(row.id, Date.parse(row.updated_at) || 0);
+        }
+      }
+      chatsSyncedRef.current = true;
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [account]);
+
+  useEffect(() => {
+    if (!account || !chatsSyncedRef.current) return;
+    const changed = sessions.filter(
+      (session) => (pushedChatsRef.current.get(session.id) ?? 0) < session.updatedAt,
+    );
+    if (changed.length === 0) return;
+    const timer = window.setTimeout(() => {
+      for (const session of changed) {
+        pushedChatsRef.current.set(session.id, session.updatedAt);
+      }
+      void pushCloudChats(changed);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [sessions, account]);
 
   // Keep the chat list on disk (debounced: streaming updates it often).
   useEffect(() => {
@@ -637,11 +647,15 @@ export default function App() {
     const history = [...messages, user];
     const firstMessage = messages.length === 0;
     setMessages(history);
-    if (firstMessage && activeSession) {
+    if (activeSession) {
       setSessions((prev) =>
         prev.map((session) =>
           session.id === activeSession.id
-            ? { ...session, title: text.slice(0, 48) }
+            ? {
+                ...session,
+                title: firstMessage ? text.slice(0, 48) : session.title,
+                settings: { provider: settings.providerId, model: settings.model },
+              }
             : session,
         ),
       );
@@ -663,7 +677,7 @@ export default function App() {
             lastUsageRef.current = null;
             setMessages((prev) => {
               const index = prev.findLastIndex((m) => m.role === "assistant" && m.streaming);
-              if (index < 0) return [...prev, { ...message, model: settings.model, usage }];
+              if (index < 0) return [...prev, { ...message, model: settings.model, provider: settings.providerId, usage }];
               const next = [...prev];
               next[index] = {
                 ...next[index],
@@ -671,6 +685,7 @@ export default function App() {
                 toolCalls: message.toolCalls,
                 streaming: false,
                 model: settings.model,
+                provider: settings.providerId,
                 usage,
               };
               return next;
@@ -768,6 +783,7 @@ export default function App() {
 
   const deleteSession = (id: string) => {
     if (busy) return;
+    if (account) void deleteCloudChat(id);
     const remaining = sessions.filter((session) => session.id !== id);
     const next =
       remaining.length > 0
@@ -896,7 +912,7 @@ export default function App() {
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-2.5">
-            {renderMessageGroups(messages, () => setRatingOpen(true))}
+            {renderMessageGroups(messages)}
             {busy && (
               <div className="px-1 text-[12px]">
                 <ThinkingIndicator words={["Thinking", "Planning", "Working"]} />
@@ -1092,6 +1108,7 @@ export default function App() {
               })();
             }}
             onAttach={() => pickFiles()}
+            onTranscribe={(audio) => transcribeAudio(audio, settings)}
             onStop={stop}
             models={modelOptions}
             defaultModel={`${settings.providerId}:${settings.model}`}
@@ -1172,7 +1189,6 @@ export default function App() {
       )}
 
       <ApprovalSheet call={pendingApproval} onDecide={decideApproval} />
-      <RatingSheet open={ratingOpen} onClose={() => setRatingOpen(false)} />
       <AskUserSheet
         key={pendingQuestion?.question ?? "none"}
         request={pendingQuestion}

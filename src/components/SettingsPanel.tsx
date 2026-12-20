@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import CanvasJSReact from "@canvasjs/react-charts";
 import {
   IoChatbubblesOutline,
   IoChevronBack,
@@ -21,7 +22,7 @@ import type { MobileUiSettings } from "../mobileSettings";
 import { ACCENT_SWATCHES } from "../mobileSettings";
 import { LANGUAGE_OPTIONS, setActiveLanguage, useTranslation } from "../i18n";
 import { TOOL_SPECS } from "../tools/registry";
-import { formatTokens, getUsage, resetUsage, todayUsage } from "../tokenUsage";
+import { formatTokens, getUsage, last7Days, resetUsage, todayUsage } from "../tokenUsage";
 import { deleteAllCloudData } from "../lib/cloudSync";
 import { clearNotes, loadNotes, loadSessions } from "../store";
 import { connectGitHub, disconnectGitHub, githubAuth } from "../plugins";
@@ -63,6 +64,71 @@ const SECTIONS: SectionMeta[] = [
 ];
 
 const GROUPS: Array<SectionMeta["group"]> = ["Personal", "Workspace", "AI", "System"];
+
+const CanvasJSChart = CanvasJSReact.CanvasJSChart;
+
+/** CanvasJS pie of the last 7 days' token usage (same chart as desktop). */
+function TokenUsageChart({
+  days,
+  chartLabel,
+  totalLabel,
+  emptyLabel,
+}: {
+  days: Array<{ date: string; input: number; output: number }>;
+  chartLabel: string;
+  totalLabel: string;
+  emptyLabel: string;
+}) {
+  const weekTotal = days.reduce((sum, day) => sum + day.input + day.output, 0);
+  const empty = weekTotal === 0;
+  const light = document.documentElement.dataset.theme === "light";
+  const options = useMemo(
+    () => ({
+      animationEnabled: true,
+      theme: light ? "light2" : "dark2",
+      backgroundColor: "transparent",
+      height: 210,
+      title: {
+        text: chartLabel,
+        fontSize: 12,
+        fontColor: light ? "#4d4d4d" : "#a1a1a1",
+        fontWeight: "normal",
+      },
+      legend: { fontSize: 10, fontColor: light ? "#4d4d4d" : "#a1a1a1", markerSize: 6 },
+      data: [
+        {
+          type: "pie",
+          indexLabel: "{label}: {y}%",
+          indexLabelFontSize: 10,
+          dataPoints: days.map((day) => ({
+            y: day.input + day.output,
+            label: new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, {
+              weekday: "short",
+            }),
+          })),
+        },
+      ],
+    }),
+    [days, chartLabel, light],
+  );
+
+  return (
+    <div className="rounded-xl bg-app px-2 py-2">
+      <div className="mb-1 flex items-center justify-between text-[10px] text-muted">
+        <span className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+          {totalLabel}
+        </span>
+        <span className="tabular-nums">{formatTokens(weekTotal)}</span>
+      </div>
+      {empty ? (
+        <p className="py-10 text-center text-[10.5px] text-faint">{emptyLabel}</p>
+      ) : (
+        <CanvasJSChart options={options} containerProps={{ width: "100%", height: "210px" }} />
+      )}
+    </div>
+  );
+}
 
 const inputClass =
   "h-10 w-full min-w-0 rounded-xl bg-app px-3 text-[12.5px] text-ink outline-none placeholder:text-faint";
@@ -775,6 +841,16 @@ export default function SettingsPanel({
                     </span>
                   </Row>
                 </Group>
+                <Group title="Last 7 days">
+                  <div className="px-3 py-3">
+                    <TokenUsageChart
+                      days={last7Days()}
+                      chartLabel="Tokens · 7 days"
+                      totalLabel="Week total"
+                      emptyLabel="No usage yet."
+                    />
+                  </div>
+                </Group>
                 <Group title="Recent">
                   {usage.recent.length === 0 ? (
                     <Row title="Nothing recorded yet" description="Send a message to start tracking usage." />
@@ -995,7 +1071,7 @@ export default function SettingsPanel({
                 </Group>
                 <Group title="Links">
                   {[
-                    ["GitHub repository", "https://github.com/madhusudhan-rgb/StructMobile"],
+                    ["GitHub repository", "https://github.com/ForgeBuilds/StructMobile"],
                     ["Struct desktop", "https://github.com/Lumorix-studios/Struct"],
                   ].map(([label, href]) => (
                     <a

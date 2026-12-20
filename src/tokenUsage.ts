@@ -69,6 +69,28 @@ export function resetUsage(): void {
   localStorage.removeItem(KEY);
 }
 
+/** Input/output per local day for the last 7 days (oldest first). */
+export function last7Days(): Array<{ date: string; input: number; output: number }> {
+  const dayKey = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+      date.getDate(),
+    ).padStart(2, "0")}`;
+  const byDay = new Map<string, { input: number; output: number }>();
+  for (const entry of read().recent) {
+    const key = dayKey(new Date(entry.at));
+    const current = byDay.get(key) ?? { input: 0, output: 0 };
+    current.input += entry.input;
+    current.output += entry.output;
+    byDay.set(key, current);
+  }
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setDate(date.getDate() - (6 - index));
+    const key = dayKey(date);
+    return { date: key, ...(byDay.get(key) ?? { input: 0, output: 0 }) };
+  });
+}
+
 export function formatTokens(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;

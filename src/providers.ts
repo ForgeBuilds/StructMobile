@@ -182,8 +182,7 @@ function toApiTools(tools: ToolSpec[]) {
   }));
 }
 
-export interface StreamResult {
-  content: string;
+export interface StreamResult {  content: string;
   toolCalls: ToolCall[];
   /** Provider-reported (or estimated) token usage for this reply. */
   usage?: { input: number; output: number };
@@ -310,4 +309,32 @@ export async function streamChat(opts: {
         output: Math.ceil(content.length / 4),
       },
   };
+}
+
+/** Transcribe a recorded clip with the provider's Whisper-compatible endpoint. */
+export async function transcribeAudio(blob: Blob, settings: ProviderSettings): Promise<string> {
+  const base = settings.baseUrl.trim().replace(/\/+$/, "");
+  if (!base) throw new Error("Set an API base URL in Settings.");
+  const headers: Record<string, string> = {};
+  if (settings.apiKey.trim() && !settings.keyOptional) {
+    headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  }
+  const form = new FormData();
+  form.append("file", blob, "speech.wav");
+  form.append("model", "whisper-1");
+  const response = await fetch(`${base}/audio/transcriptions`, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(
+      `Transcription failed (${response.status}): ${detail.trim().slice(0, 300) || response.statusText}`,
+    );
+  }
+  const data = (await response.json().catch(() => null)) as { text?: string } | null;
+  const text = data?.text?.trim();
+  if (!text) throw new Error("The transcription was empty.");
+  return text;
 }
