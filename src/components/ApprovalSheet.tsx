@@ -15,7 +15,7 @@ export default function ApprovalSheet({
       onClick={() => onDecide(false)}
     >
       <div
-        className="safe-bottom w-full rounded-t-3xl border-t border-line-strong bg-elevated p-4"
+        className="sheet-up safe-bottom w-full rounded-t-3xl border-t border-line-strong bg-elevated p-4"
         onClick={(event) => event.stopPropagation()}
       >
         <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">

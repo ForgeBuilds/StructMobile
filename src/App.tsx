@@ -10,6 +10,8 @@ import ApprovalSheet from "./components/ApprovalSheet";
 import AskUserSheet, { type UserQuestion } from "./components/AskUserSheet";
 import SettingsSheet from "./components/SettingsSheet";
 import AIComposer, { type ComposerModel } from "./components/ui/AIComposer";
+import ThinkingIndicator from "./components/ThinkingIndicator";
+import BlurText from "./components/BlurText";
 import AccountSection from "./components/AccountSection";
 import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile } from "./lib/auth";
 import { fetchCloudSettings, fromDesktopProvider, pushCloudSettings } from "./lib/cloudSync";
@@ -82,14 +84,14 @@ const markdownComponents = {
 function MessageRow({ message }: { message: ChatMessage }) {
   if (message.role === "user") {
     return (
-      <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-[13px] leading-5 text-ink">
+      <div className="msg-in ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-[13px] leading-5 text-ink">
         {message.content}
       </div>
     );
   }
   if (message.role === "tool") {
     return (
-      <div className="flex items-start gap-2 rounded-xl border border-line bg-panel px-2.5 py-2 text-[10.5px] leading-4">
+      <div className="msg-in flex items-start gap-2 rounded-xl border border-line bg-panel px-2.5 py-2 text-[10.5px] leading-4">
         <span
           className={`mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${
             message.ok ? "bg-success" : "bg-danger"
@@ -109,7 +111,7 @@ function MessageRow({ message }: { message: ChatMessage }) {
   if (message.role === "assistant") {
     if (!message.content.trim() && !message.streaming) return null;
     return (
-      <div className="max-w-[92%] text-[13px] leading-5 text-ink">
+      <div className="msg-in max-w-[92%] text-[13px] leading-5 text-ink">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
           {message.content}
         </ReactMarkdown>
@@ -539,7 +541,16 @@ export default function App() {
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-[20px] font-semibold text-accent">
               S
             </div>
-            <p className="mt-3 text-[15px] font-medium">What can I help with?</p>
+            <BlurText
+              text="What can I help with?"
+              className="mt-3 text-[15px] font-medium"
+              animateBy="words"
+              direction="top"
+              delay={60}
+              stepDuration={0.35}
+              blur={8}
+              distance={30}
+            />
             <p className="mt-1 max-w-xs text-[11.5px] leading-5 text-muted">
               I can work with your clipboard, notifications, sharing, location and notes on
               this device.
@@ -563,9 +574,8 @@ export default function App() {
               <MessageRow key={message.id} message={message} />
             ))}
             {busy && (
-              <div className="flex items-center gap-2 px-1 text-[11px] text-muted">
-                <span className="h-3 w-3 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
-                Thinking…
+              <div className="px-1 text-[12px]">
+                <ThinkingIndicator words={["Thinking", "Planning", "Working"]} />
               </div>
             )}
             {error && (

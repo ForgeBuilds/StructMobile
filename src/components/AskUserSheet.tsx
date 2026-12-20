@@ -25,7 +25,7 @@ export default function AskUserSheet({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/55 backdrop-blur-[2px]">
-      <div className="safe-bottom w-full rounded-t-3xl border-t border-line-strong bg-elevated p-4">
+      <div className="sheet-up safe-bottom w-full rounded-t-3xl border-t border-line-strong bg-elevated p-4">
         <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">
           The agent asks
         </p>
