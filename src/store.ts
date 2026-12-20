@@ -1,8 +1,9 @@
 import { DEFAULT_SETTINGS, PROVIDERS } from "./providers";
-import type { ProviderSettings } from "./types";
+import type { ChatMessage, ProviderSettings } from "./types";
 
 const SETTINGS_KEY = "struct-mobile.settings.v1";
 const NOTES_KEY = "struct-mobile.notes.v1";
+const SESSIONS_KEY = "struct-mobile.sessions.v1";
 
 export function loadSettings(): ProviderSettings {
   try {
@@ -46,4 +47,24 @@ export function addNote(text: string): Note {
 
 export function clearNotes(): void {
   localStorage.removeItem(NOTES_KEY);
+}
+
+export interface MobileSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  updatedAt: number;
+}
+
+export function loadSessions(): MobileSession[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SESSIONS_KEY) ?? "[]");
+    return Array.isArray(parsed) ? (parsed as MobileSession[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSessions(sessions: MobileSession[]): void {
+  localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
 }

@@ -60,6 +60,34 @@
   --color-success: var(--app-success);
 }
 
+/* Aliases used by the Struct composer UI copied from the desktop app. They
+   reference the app tokens above, so they follow dark/light automatically. */
+:root {
+  --bg-base: var(--app-bg);
+  --bg-panel: var(--app-panel);
+  --bg-elevated: var(--app-elevated);
+  --bg-active: var(--app-active);
+  --bg-input: var(--app-panel);
+  --bg-chrome: var(--app-bg);
+  --bg-editor: var(--app-bg);
+  --border: var(--app-border);
+  --border-strong: var(--app-border-strong);
+  --fill-0: color-mix(in srgb, var(--app-ink) 2.5%, transparent);
+  --fill-1: color-mix(in srgb, var(--app-ink) 5%, transparent);
+  --fill-2: color-mix(in srgb, var(--app-ink) 8%, transparent);
+  --fill-3: color-mix(in srgb, var(--app-ink) 14%, transparent);
+  --text-primary: var(--app-ink);
+  --text-secondary: var(--app-secondary);
+  --text-muted: var(--app-muted);
+  --text-faint: var(--app-faint);
+  --accent: var(--app-accent);
+  --accent-soft: var(--app-accent-soft);
+  --on-accent: var(--app-on-accent);
+  --danger: var(--app-danger);
+  --success: var(--app-success);
+  --warning: #f59e0b;
+}
+
 html,
 body,
 #root {

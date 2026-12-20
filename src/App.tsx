@@ -2,12 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { runAgent, uid } from "./agent";
-import { loadSettings, saveSettings } from "./store";
+import { loadSettings, loadSessions, saveSessions, saveSettings, type MobileSession } from "./store";
+import { PROVIDERS } from "./providers";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, ProviderSettings, ToolCall } from "./types";
 import ApprovalSheet from "./components/ApprovalSheet";
 import AskUserSheet, { type UserQuestion } from "./components/AskUserSheet";
 import SettingsSheet from "./components/SettingsSheet";
+import AIComposer, { type ComposerModel } from "./components/ui/AIComposer";
+import AccountSection from "./components/AccountSection";
+import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile } from "./lib/auth";
+import { fetchCloudSettings, fromDesktopProvider, pushCloudSettings } from "./lib/cloudSync";
 
 const SUGGESTIONS = [
   "What can you do on this phone?",
@@ -119,19 +124,52 @@ function MessageRow({ message }: { message: ChatMessage }) {
 
 export default function App() {
   const [settings, setSettings] = useState<ProviderSettings>(() => loadSettings());
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
+  const [sessions, setSessions] = useState<MobileSession[]>(() => {
+    const loaded = loadSessions();
+    return loaded.length > 0
+      ? loaded
+      : [{ id: uid("chat"), title: "New chat", messages: [], updatedAt: Date.now() }];
+  });
+  const [activeSessionId, setActiveSessionId] = useState(() => sessions[0]?.id ?? "");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const activeSession =
+    sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
+  const messages = activeSession?.messages ?? [];
+  /** Drop-in replacement for a messages setter that writes the active chat. */
+  const setMessages = (
+    next: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[]),
+  ) => {
+    if (!activeSession) return;
+    setSessions((prev) =>
+      prev.map((session) =>
+        session.id === activeSession.id
+          ? {
+              ...session,
+              messages: typeof next === "function" ? next(session.messages) : next,
+              updatedAt: Date.now(),
+            }
+          : session,
+      ),
+    );
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ToolCall | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestion | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Shared account (same Supabase project as the desktop app).
+  const [account, setAccount] = useState<NeoUser | null>(null);
+  const [accountProfile, setAccountProfile] = useState<Profile | null>(null);
+  const [accountLoading, setAccountLoading] = useState(true);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const settingsRef = useRef(settings);
+  const applyingCloudRef = useRef(false);
+  const cloudSyncedRef = useRef(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const approvalRef = useRef<((allow: boolean) => void) | null>(null);
   const questionRef = useRef<((answer: string) => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   /** Pending streamed text + timer so a fast SSE stream cannot re-render the
    *  whole message list on every token. */
   const streamBufferRef = useRef("");
@@ -143,18 +181,114 @@ export default function App() {
   }, [messages, busy]);
 
   useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
-    el.style.overflowY = el.scrollHeight > 132 ? "auto" : "hidden";
-  }, [input]);
+    settingsRef.current = settings;
+  }, [settings]);
+
+  const refreshAccount = useCallback(async () => {
+    setAccountLoading(true);
+    try {
+      const user = await getCurrentUser();
+      setAccount(user);
+      setAccountProfile(user ? await getProfile() : null);
+    } finally {
+      setAccountLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAccount();
+    return onAuthChanged(() => void refreshAccount());
+  }, [refreshAccount]);
+
+  // Sign-in pulls the same user_settings row the desktop app uses; later local
+  // edits are pushed back so both apps stay in sync.
+  useEffect(() => {
+    cloudSyncedRef.current = false;
+    applyingCloudRef.current = false;
+    if (!account) return;
+    let alive = true;
+    void (async () => {
+      const cloud = await fetchCloudSettings().catch(() => null);
+      if (!alive) return;
+      if (cloud) {
+        applyingCloudRef.current = true;
+        const current = settingsRef.current;
+        const next: ProviderSettings = {
+          ...current,
+          providerId: fromDesktopProvider(cloud.provider),
+          model: cloud.model || current.model,
+          baseUrl: cloud.base_url || current.baseUrl,
+          systemPrompt: cloud.system_prompt || current.systemPrompt,
+          temperature: Number.isFinite(cloud.temperature)
+            ? cloud.temperature
+            : current.temperature,
+          askBeforeTools: !cloud.auto_approve_tools,
+        };
+        setSettings(next);
+        saveSettings(next);
+        window.setTimeout(() => {
+          applyingCloudRef.current = false;
+        }, 0);
+      } else {
+        void pushCloudSettings(settingsRef.current);
+      }
+      cloudSyncedRef.current = true;
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [account]);
+
+  useEffect(() => {
+    if (!account || !cloudSyncedRef.current || applyingCloudRef.current) return;
+    const timer = window.setTimeout(() => {
+      void pushCloudSettings(settings);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [settings, account]);
+
+  // Keep the chat list on disk (debounced: streaming updates it often).
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveSessions(sessions), 500);
+    return () => window.clearTimeout(timer);
+  }, [sessions]);
 
   const updateSettings = (patch: Partial<ProviderSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       saveSettings(next);
       return next;
+    });
+  };
+
+  const modelOptions = (() => {
+    const list: ComposerModel[] = PROVIDERS.filter(
+      (provider) => provider.baseUrl && provider.model,
+    ).map((provider) => ({
+      key: `${provider.id}:${provider.model}`,
+      name: provider.model,
+      tag: provider.label,
+    }));
+    const currentKey = `${settings.providerId}:${settings.model}`;
+    if (!list.some((option) => option.key === currentKey)) {
+      list.unshift({
+        key: currentKey,
+        name: settings.model || "Current model",
+        tag: PROVIDERS.find((provider) => provider.id === settings.providerId)?.label,
+      });
+    }
+    return list;
+  })();
+
+  const selectModel = (key: string) => {
+    const separator = key.indexOf(":");
+    const providerId = separator >= 0 ? key.slice(0, separator) : key;
+    const model = separator >= 0 ? key.slice(separator + 1) : "";
+    const provider = PROVIDERS.find((entry) => entry.id === providerId);
+    updateSettings({
+      providerId,
+      model,
+      ...(provider && providerId !== settings.providerId ? { baseUrl: provider.baseUrl } : {}),
     });
   };
 
@@ -219,13 +353,22 @@ export default function App() {
   };
 
   const send = async (textOverride?: string) => {
-    const text = (textOverride ?? input).trim();
+    const text = (textOverride ?? "").trim();
     if (!text || busy) return;
-    setInput("");
     setError(null);
     const user: ChatMessage = { id: uid("user"), role: "user", content: text };
     const history = [...messages, user];
+    const firstMessage = messages.length === 0;
     setMessages(history);
+    if (firstMessage && activeSession) {
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === activeSession.id
+            ? { ...session, title: text.slice(0, 48) }
+            : session,
+        ),
+      );
+    }
     setBusy(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -286,8 +429,34 @@ export default function App() {
 
   const newChat = () => {
     if (busy) return;
-    setMessages([]);
+    const session: MobileSession = {
+      id: uid("chat"),
+      title: "New chat",
+      messages: [],
+      updatedAt: Date.now(),
+    };
+    setSessions((prev) => [session, ...prev]);
+    setActiveSessionId(session.id);
+    setHistoryOpen(false);
     setError(null);
+  };
+
+  const selectSession = (id: string) => {
+    if (busy) return;
+    setActiveSessionId(id);
+    setHistoryOpen(false);
+    setError(null);
+  };
+
+  const deleteSession = (id: string) => {
+    if (busy) return;
+    const remaining = sessions.filter((session) => session.id !== id);
+    const next =
+      remaining.length > 0
+        ? remaining
+        : [{ id: uid("chat"), title: "New chat", messages: [], updatedAt: Date.now() }];
+    setSessions(next);
+    if (id === activeSessionId) setActiveSessionId(next[0].id);
   };
 
   return (
@@ -304,11 +473,42 @@ export default function App() {
         </div>
         <button
           type="button"
-          onClick={newChat}
-          disabled={busy || messages.length === 0}
-          className="rounded-lg bg-panel px-2.5 py-1.5 text-[11.5px] text-secondary disabled:opacity-40"
+          onClick={() => setHistoryOpen(true)}
+          aria-label="Chat history"
+          title="Chat history"
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
         >
-          New
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M4 6h16M4 12h16M4 18h10"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => setAccountOpen(true)}
+          aria-label="Account"
+          title="Account"
+          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-panel text-[11px] font-medium text-secondary transition hover:bg-active"
+        >
+          {account?.avatarUrl ? (
+            <img src={account.avatarUrl} alt="" className="h-full w-full object-cover" />
+          ) : account ? (
+            (account.name || account.email || "A").charAt(0).toUpperCase()
+          ) : (
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="8" r="3.6" stroke="currentColor" strokeWidth="1.6" />
+              <path
+                d="M4.5 20c.9-3.6 3.9-5.6 7.5-5.6s6.6 2 7.5 5.6"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+          )}
         </button>
         <button
           type="button"
@@ -378,47 +578,82 @@ export default function App() {
         )}
       </main>
 
-      <footer className="safe-bottom border-t border-line bg-app px-2.5 pt-2">
-        <div className="mx-auto flex max-w-2xl items-end gap-1.5 rounded-2xl border border-line bg-panel p-1.5">
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                void send();
-              }
-            }}
+      <footer className="safe-bottom border-t border-line bg-app px-2 pt-2">
+        <div className="mx-auto max-w-2xl">
+          <AIComposer
             placeholder="Message Struct…"
-            className="max-h-[132px] min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-[13px] leading-5 text-ink outline-none placeholder:text-faint"
+            busy={busy}
+            onSend={(text) => {
+              void send(text);
+            }}
+            onStop={stop}
+            models={modelOptions}
+            defaultModel={`${settings.providerId}:${settings.model}`}
+            onModelChange={selectModel}
+            defaultEffort="Medium"
+            maxInputHeight={132}
+            className="w-full"
           />
-          {busy ? (
-            <button
-              type="button"
-              onClick={stop}
-              aria-label="Stop"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-active text-ink"
-            >
-              <span className="h-2.5 w-2.5 rounded-[2px] bg-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void send()}
-              disabled={!input.trim()}
-              aria-label="Send"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-[16px] font-semibold text-on-accent disabled:opacity-30"
-            >
-              ↑
-            </button>
-          )}
+          <p className="pb-1 pt-1 text-center text-[9px] text-faint">
+            Tools run on this device with your permission · verify important info
+          </p>
         </div>
-        <p className="mx-auto max-w-2xl pb-1 pt-1 text-center text-[9px] text-faint">
-          Tools run on this device with your permission · verify important info
-        </p>
       </footer>
+
+      {historyOpen && (
+        <div
+          className="fixed inset-0 z-30 flex bg-black/55"
+          onClick={() => setHistoryOpen(false)}
+        >
+          <aside
+            className="safe-top safe-bottom flex h-full w-[82%] max-w-xs flex-col border-r border-line bg-panel p-3"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-1 pb-2">
+              <p className="text-[13px] font-medium text-ink">Chats</p>
+              <button
+                type="button"
+                onClick={newChat}
+                className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-on-accent"
+              >
+                New chat
+              </button>
+            </div>
+            <div className="scroll-area min-h-0 flex-1 overflow-y-auto">
+              {sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className={`group flex items-center gap-1 rounded-lg px-2 py-2 ${
+                    session.id === activeSessionId ? "bg-active" : "hover:bg-elevated"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectSession(session.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <p className="truncate text-[12.5px] text-ink">{session.title}</p>
+                    <p className="text-[10px] text-faint">
+                      {session.messages.length} message
+                      {session.messages.length === 1 ? "" : "s"} ·{" "}
+                      {new Date(session.updatedAt).toLocaleDateString()}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSession(session.id)}
+                    aria-label={`Delete ${session.title}`}
+                    title="Delete chat"
+                    className="rounded p-1 text-faint transition hover:bg-active hover:text-danger"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>
+      )}
 
       <ApprovalSheet call={pendingApproval} onDecide={decideApproval} />
       <AskUserSheet
@@ -432,6 +667,31 @@ export default function App() {
         onChange={updateSettings}
         onClose={() => setSettingsOpen(false)}
       />
+      {accountOpen && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-app">
+          <header className="safe-top flex items-center justify-between border-b border-line px-4 pb-2">
+            <div>
+              <h1 className="text-[15px] font-medium text-ink">Account</h1>
+              <p className="text-[10.5px] text-faint">Profile and synced data</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAccountOpen(false)}
+              className="rounded-lg bg-panel px-3 py-1.5 text-[12px] text-secondary"
+            >
+              Done
+            </button>
+          </header>
+          <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-4">
+            <AccountSection
+              account={account}
+              profile={accountProfile}
+              authLoading={accountLoading}
+              onAccountRefresh={() => void refreshAccount()}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 /** Shared types for the mobile agent app. */
 
+export type ProviderId = string;
+
 export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface ToolCall {
