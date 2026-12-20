@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "release:notes": "node scripts/generate-release-notes.mjs",
+    "version": "node scripts/generate-release-notes.mjs"
   },
   "dependencies": {
     "@canvasjs/react-charts": "^1.0.2",

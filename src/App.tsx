@@ -18,7 +18,7 @@ import { fetchCloudUsage, pushCloudUsage } from "./lib/cloudUsage";
 import AgentRelay from "./components/AgentRelay";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
-import { tapHaptic } from "./tools/native";
+import { openExternal, tapHaptic } from "./tools/native";
 import ScrambledText from '../src/component/ScrambledText';
 
 import {
@@ -43,6 +43,7 @@ import {
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
 // import appIcon from "./assets/images/icon.png";
 import ThinkingIndicator from "./components/ThinkingIndicator";
+import Aurora from "./components/Aurora";
 import Markdown from "./components/Markdown";
 import BrandMark from "./components/BrandMark";
 import { brandForAgent } from "./agentBrand";
@@ -354,13 +355,28 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const setMessageFeedback = (id: string, value: "up" | "down") => {
     tapHaptic(8);
+    const target = messages.find((message) => message.id === id);
+    const next = target?.feedback === value ? undefined : value;
     setMessages((prev) =>
       prev.map((message) =>
-        message.id === id
-          ? { ...message, feedback: message.feedback === value ? undefined : value }
-          : message,
+        message.id === id ? { ...message, feedback: next } : message,
       ),
     );
+    if (next) {
+      const subject = encodeURIComponent("Struct Mobile feedback");
+      const body = encodeURIComponent(
+        [
+          `Feedback: ${next === "up" ? "Good" : "Bad"} response`,
+          "",
+          "Reply:",
+          (target?.content ?? "").slice(0, 800),
+          "",
+          `Model: ${target?.model ?? "unknown"}`,
+          `When: ${new Date().toLocaleString()}`,
+        ].join("\n"),
+      );
+      void openExternal(`mailto:madhusudhant207@gmail.com?subject=${subject}&body=${body}`);
+    }
   };
   // Adopt the durable Rust copy once the native store answers.
   useEffect(() => {
@@ -962,7 +978,25 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-full flex-col bg-app text-ink">
+    <div className="relative isolate flex h-full flex-col overflow-hidden bg-app text-ink">
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
+        <Aurora
+          colorStops={[uiSettings.accent, "#8b5cf6", "#22d3ee"]}
+          amplitude={1}
+          blend={0.55}
+          speed={0.5}
+          opacity={0.55}
+          lightMode={
+            uiSettings.themeMode === "light" ||
+            (uiSettings.themeMode === "system" &&
+              window.matchMedia("(prefers-color-scheme: light)").matches)
+          }
+          paused={uiSettings.performanceMode || uiSettings.reduceMotion}
+          className="h-full w-full"
+        />
+        {/* Scrim so chat text stays readable over the aurora. */}
+        <div className="absolute inset-0 bg-app/55" />
+      </div>
       {reminderToast && (
         <div className="pointer-events-none fixed inset-x-3 top-14 z-50 flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
           <IoAlarmOutline size={12} className="shrink-0" />
