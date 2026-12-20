@@ -276,3 +276,27 @@ select option {
   -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
 }
+
+/* Host-provided prompt-bar colors (see MobileUiSettings). The composer sets
+   its own --aic-* defaults on .aic-root, so these need !important. */
+.composer-custom {
+  --aic-card: var(--composer-bg) !important;
+  --aic-ink: var(--composer-ink) !important;
+  --aic-ink-2: var(--composer-muted) !important;
+  --aic-ink-3: var(--composer-faint) !important;
+  --aic-placeholder: var(--composer-faint) !important;
+  --aic-icon: var(--composer-ink) !important;
+  --aic-chevron: var(--composer-muted) !important;
+  --aic-pill: var(--composer-pill) !important;
+  --aic-pill-hover: var(--composer-pill-hover) !important;
+  --aic-pill-border: var(--composer-border) !important;
+  --aic-pill-hover-border: var(--composer-border-strong) !important;
+  --aic-ghost-hover: var(--composer-pill) !important;
+  --aic-ghost-hover-border: var(--composer-pill-hover) !important;
+  --aic-track: var(--composer-pill) !important;
+  --aic-track-border: var(--composer-border) !important;
+  --aic-chip-bg: var(--composer-pill) !important;
+  --aic-chip-border: var(--composer-border) !important;
+  --aic-submit-ready-bg: var(--composer-ink) !important;
+  --aic-submit-ready-ink: var(--composer-bg) !important;
+}

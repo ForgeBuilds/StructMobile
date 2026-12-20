@@ -1,6 +1,8 @@
-/** Token usage recorded from provider responses (local to this device). */
+/** Token usage recorded from provider responses (synced per account entry). */
 
 export interface UsageEntry {
+  /** Stable id so the same entry can sync across devices without double-counting. */
+  id: string;
   at: number;
   input: number;
   output: number;
@@ -15,7 +17,9 @@ interface UsageStore {
 }
 
 const KEY = "struct-mobile.usage.v1";
-const MAX_RECENT = 50;
+const MAX_RECENT = 500;
+
+const newId = () => `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 function read(): UsageStore {
   try {
@@ -24,7 +28,13 @@ function read(): UsageStore {
       input: Number(parsed.input) || 0,
       output: Number(parsed.output) || 0,
       requests: Number(parsed.requests) || 0,
-      recent: Array.isArray(parsed.recent) ? parsed.recent : [],
+      // Entries written before ids existed still dedupe within one device.
+      recent: Array.isArray(parsed.recent)
+        ? parsed.recent.map((entry, index) => ({
+            ...entry,
+            id: String(entry?.id ?? `legacy_${entry?.at ?? 0}_${index}`),
+          }))
+        : [],
     };
   } catch {
     return { input: 0, output: 0, requests: 0, recent: [] };
@@ -32,21 +42,51 @@ function read(): UsageStore {
 }
 
 function write(store: UsageStore): void {
-  localStorage.setItem(KEY, JSON.stringify(store));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(store));
+  } catch {
+    /* quota: aggregates still live in memory for this session */
+  }
 }
 
-export function recordUsage(usage: { input: number; output: number; model?: string }): void {
+export function recordUsage(usage: {
+  input: number;
+  output: number;
+  model?: string;
+}): UsageEntry | null {
   const input = Math.max(0, Math.round(usage.input));
   const output = Math.max(0, Math.round(usage.output));
-  if (input + output === 0) return;
+  if (input + output === 0) return null;
   const store = read();
+  const entry: UsageEntry = {
+    id: newId(),
+    at: Date.now(),
+    input,
+    output,
+    model: usage.model ?? "",
+  };
   store.input += input;
   store.output += output;
   store.requests += 1;
-  store.recent = [
-    { at: Date.now(), input, output, model: usage.model ?? "" },
-    ...store.recent,
-  ].slice(0, MAX_RECENT);
+  store.recent = [entry, ...store.recent].slice(0, MAX_RECENT);
+  write(store);
+  return entry;
+}
+
+/** Fold entries pulled from the cloud into the local store (id-deduped). */
+export function mergeUsageEntries(entries: UsageEntry[]): void {
+  const store = read();
+  const known = new Set(store.recent.map((entry) => entry.id));
+  const fresh = entries.filter((entry) => entry && entry.id && !known.has(entry.id));
+  if (fresh.length === 0) return;
+  for (const entry of fresh) {
+    store.input += Math.max(0, Math.round(Number(entry.input) || 0));
+    store.output += Math.max(0, Math.round(Number(entry.output) || 0));
+  }
+  store.requests += fresh.length;
+  store.recent = [...fresh, ...store.recent]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, MAX_RECENT);
   write(store);
 }
 

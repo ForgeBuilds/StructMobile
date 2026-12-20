@@ -4,6 +4,8 @@ import * as native from "./native";
 import { GITHUB_TOOL_SPECS, executeGitHubTool, isGitHubTool } from "../plugins";
 import { addReminder, cancelReminder, loadReminders } from "../reminders";
 import { rustDeviceInfo } from "../rust";
+import { forgetFact, loadFacts, rememberFact } from "../memory";
+import { createCalendarEvent, createDocument } from "../artifacts";
 import type { SwarmAgentSpec } from "../swarm";
 
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
@@ -177,6 +179,70 @@ const BASE_TOOL_SPECS: ToolSpec[] = [
       ["subject"],
     ),
   },
+  {
+    name: "remember_fact",
+    category: "app",
+    description:
+      "Remember a durable fact about the user (name, preferences, projects). It is injected into later chats.",
+    parameters: object({ fact: { type: "string" } }, ["fact"]),
+  },
+  {
+    name: "recall_facts",
+    category: "app",
+    description: "Search the facts you remembered about the user.",
+    parameters: object({ query: { type: "string", description: "Optional filter text." } }),
+  },
+  {
+    name: "forget_fact",
+    category: "app",
+    description: "Delete a remembered fact by id.",
+    parameters: object({ id: { type: "string" } }, ["id"]),
+  },
+  {
+    name: "create_calendar_event",
+    category: "app",
+    description:
+      "Create a calendar invite (.ics) and open the share sheet so the user can add it to their calendar.",
+    parameters: object(
+      {
+        title: { type: "string" },
+        start: { type: "string", description: "ISO date/time, e.g. 2026-12-24T18:00:00" },
+        minutes: { type: "number", description: "Duration in minutes (default 30)." },
+        location: { type: "string" },
+        description: { type: "string" },
+      },
+      ["title", "start"],
+    ),
+  },
+  {
+    name: "create_document",
+    category: "app",
+    description:
+      "Write a document (Markdown or HTML) and share it with the user as a file.",
+    parameters: object(
+      {
+        title: { type: "string" },
+        content: { type: "string" },
+        format: { type: "string", enum: ["md", "html"] },
+      },
+      ["title", "content"],
+    ),
+  },
+  {
+    name: "call_phone",
+    category: "communication",
+    description: "Open the phone dialer with a number.",
+    parameters: object({ number: { type: "string" } }, ["number"]),
+  },
+  {
+    name: "send_sms",
+    category: "communication",
+    description: "Open the SMS app with a recipient and optional prefilled body.",
+    parameters: object(
+      { number: { type: "string" }, body: { type: "string" } },
+      ["number"],
+    ),
+  },
 ];
 
 /** Built-in device tools plus the connected-service plugins. */
@@ -306,6 +372,59 @@ export async function executeTool(
         const body = String(args.body ?? "");
         const url = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
         return ok(await native.openExternal(url));
+      }
+      case "remember_fact": {
+        const fact = rememberFact(String(args.fact ?? ""));
+        return ok(`Remembered (${fact.id}): ${fact.text}`);
+      }
+      case "recall_facts": {
+        const query = String(args.query ?? "").trim().toLowerCase();
+        const facts = loadFacts().filter(
+          (fact) => !query || fact.text.toLowerCase().includes(query),
+        );
+        return ok(
+          facts.length > 0
+            ? facts.map((fact) => `- ${fact.id}: ${fact.text}`).join("\n")
+            : "No matching memories.",
+        );
+      }
+      case "forget_fact":
+        return ok(
+          forgetFact(String(args.id ?? ""))
+            ? "Memory removed."
+            : "No memory with that id.",
+        );
+      case "create_calendar_event":
+        return ok(
+          await createCalendarEvent({
+            title: String(args.title ?? ""),
+            start: String(args.start ?? ""),
+            minutes: args.minutes === undefined ? undefined : Number(args.minutes),
+            location: args.location === undefined ? undefined : String(args.location),
+            description:
+              args.description === undefined ? undefined : String(args.description),
+          }),
+        );
+      case "create_document":
+        return ok(
+          await createDocument({
+            title: String(args.title ?? ""),
+            content: String(args.content ?? ""),
+            format: args.format === "html" ? "html" : "md",
+          }),
+        );
+      case "call_phone": {
+        const number = String(args.number ?? "").replace(/[^\d+]/g, "");
+        if (!number) return { ok: false, output: "A phone number is required." };
+        return ok(await native.openExternal(`tel:${number}`));
+      }
+      case "send_sms": {
+        const number = String(args.number ?? "").replace(/[^\d+]/g, "");
+        if (!number) return { ok: false, output: "A phone number is required." };
+        const body = String(args.body ?? "");
+        return ok(
+          await native.openExternal(`sms:${number}${body ? `?body=${encodeURIComponent(body)}` : ""}`),
+        );
       }
       default:
         if (isGitHubTool(name)) return executeGitHubTool(name, args);

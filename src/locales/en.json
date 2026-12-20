@@ -811,5 +811,7 @@
   "permission.integrations": "Connected services",
   "permission.integrationsDesc": "Gmail, Spotify, GitHub and Higgsfield tools.",
   "permission.mcp": "MCP servers",
-  "permission.mcpDesc": "Tools provided by the MCP servers you connected."
+  "permission.mcpDesc": "Tools provided by the MCP servers you connected.",
+  "settings.deviceTools": "Device tools",
+  "settings.hintTools": "What the agent can do on this phone"
 }

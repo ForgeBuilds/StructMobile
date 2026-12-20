@@ -27,6 +27,7 @@ import BrandMark from "../BrandMark";
 import { brandForAgent } from "../../agentBrand";
 import type { ProviderId } from "../../types";
 import { useTranslation } from "../../i18n";
+import { IoClose } from "react-icons/io5";
 
 
 export interface ComposerModel {
@@ -968,7 +969,7 @@ export default function AIComposer({
                   setAttachments((prev) => prev.filter((_, i) => i !== index))
                 }
               >
-                ✕
+                <IoClose size={12} />
               </button>
             </span>
           ))}
@@ -1182,7 +1183,7 @@ export default function AIComposer({
                 onClick={(event) => event.stopPropagation()}
                 className={`aic-glass-popover ${
                   modelMenuOpen ? "aic-popover-visible" : "aic-popover-hidden"
-                } absolute bottom-0 left-0 z-30 max-h-[min(380px,60vh)] w-[268px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[20px] p-2 max-sm:left-auto max-sm:right-0`}
+                } absolute bottom-0 right-0 z-30 max-h-[min(380px,60vh)] w-[268px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[20px] p-2`}
               >
                 <div
                   onMouseEnter={() => {
@@ -1292,7 +1293,7 @@ export default function AIComposer({
                           >
                             all
                           </button>{" "}
-                          and press ★ to add.
+                          and press the star to add.
                         </>
                       ) : (
                         "No matching models"
@@ -1816,7 +1817,10 @@ const STYLE = `
 }
 
 .aic-effort-submenu-bridge {
-  left: 278px;
+  /* Always open to the left of the model menu so it can never run off the
+     right edge of a phone screen. */
+  left: auto;
+  right: calc(100% + 10px);
 }
 
 /* Controls stay on one line at phone widths: the model trigger truncates
@@ -1827,7 +1831,6 @@ const STYLE = `
 .aic-controls-row > div:first-child {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
 }
 .aic-controls-row > div:last-child {
   flex: 0 0 auto;
@@ -1843,24 +1846,13 @@ const STYLE = `
   }
 }
 
-@media (max-width: 760px) {
-  /* Not enough room to the right of the model menu: open leftward instead. */
-  .aic-effort-submenu-bridge {
-    left: auto;
-    right: calc(100% + 10px);
-  }
-  .aic-effort-submenu-bridge::before {
-    left: auto;
-    right: -16px;
-  }
-}
-
 .aic-effort-submenu-bridge::before {
   content: "";
   position: absolute;
   top: -8px;
   bottom: -8px;
-  left: -16px;
+  left: auto;
+  right: -16px;
   width: 16px;
 }
 

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { runAgent, uid } from "./agent";
-import { hydrateFromRust, loadSessions, loadSettings, saveSessions, saveSettings, type MobileSession } from "./store";
+import { hydrateFromRust, loadActiveSessionId, loadSessions, loadSettings, saveActiveSessionId, saveSessions, saveSettings, setAccountKeyMode, type MobileSession } from "./store";
+import { memoryBlock } from "./memory";
 import { PROVIDERS, transcribeAudio } from "./providers";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
@@ -14,22 +13,35 @@ const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
 const ChatHistorySidebar = lazy(() => import("./components/ChatHistorySidebar"));
 const AgenticActivity = lazy(() => import("./components/AgenticActivity"));
 import { applyUiSettings, loadUiSettings, saveUiSettings, type MobileUiSettings } from "./mobileSettings";
-import { recordUsage } from "./tokenUsage";
+import { mergeUsageEntries, recordUsage } from "./tokenUsage";
+import { fetchCloudUsage, pushCloudUsage } from "./lib/cloudUsage";
 import AgentRelay from "./components/AgentRelay";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
 import { openExternal, tapHaptic } from "./tools/native";
 import {
+  IoAlarmOutline,
+  IoArrowDown,
+  IoArrowUp,
+  IoAttachOutline,
+  IoCheckmark,
+  IoClose,
   IoCopyOutline,
+  IoDocumentOutline,
+  IoDocumentTextOutline,
+  IoExpandOutline,
+  IoImageOutline,
   IoInformationCircleOutline,
   IoSettingsOutline,
   IoThumbsDownSharp,
   IoThumbsUpSharp,
+  IoVideocamOutline,
 } from "react-icons/io5";
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
-import appIcon from "./assets/images/icon.png";
+// import appIcon from "./assets/images/icon.png";
 import ThinkingIndicator from "./components/ThinkingIndicator";
 import BlurText from "./components/BlurText";
+import Markdown from "./components/Markdown";
 import BrandMark from "./components/BrandMark";
 import { brandForAgent } from "./agentBrand";
 import AccountSection from "./components/AccountSection";
@@ -63,65 +75,7 @@ import { mergeCloudSessions } from "./chatSync";
 /** Stable fallback so the scroll effect does not re-run every render. */
 const EMPTY_MESSAGES: ChatMessage[] = [];
 
-const markdownComponents = {
-  p: ({ children }: { children?: React.ReactNode }) => (
-    <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>
-  ),
-  a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="text-accent underline underline-offset-2"
-    >
-      {children}
-    </a>
-  ),
-  code: ({ className, children }: { className?: string; children?: React.ReactNode }) =>
-    className ? (
-      <code className="font-mono text-[11.5px]">{children}</code>
-    ) : (
-      <code className="rounded bg-panel px-1 py-0.5 font-mono text-[0.85em] text-ink">
-        {children}
-      </code>
-    ),
-  pre: ({ children }: { children?: React.ReactNode }) => (
-    <pre className="my-2 overflow-x-auto rounded-xl bg-panel p-2.5">{children}</pre>
-  ),
-  ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="my-1.5 list-disc space-y-0.5 pl-5">{children}</ul>
-  ),
-  ol: ({ children }: { children?: React.ReactNode }) => (
-    <ol className="my-1.5 list-decimal space-y-0.5 pl-5">{children}</ol>
-  ),
-  blockquote: ({ children }: { children?: React.ReactNode }) => (
-    <blockquote className="my-2 border-l-2 border-line-strong bg-panel py-1 pl-3 pr-2 text-secondary">
-      {children}
-    </blockquote>
-  ),
-  h1: ({ children }: { children?: React.ReactNode }) => (
-    <h1 className="mb-1.5 mt-3 text-[16px] font-semibold">{children}</h1>
-  ),
-  h2: ({ children }: { children?: React.ReactNode }) => (
-    <h2 className="mb-1.5 mt-3 text-[14.5px] font-semibold">{children}</h2>
-  ),
-  h3: ({ children }: { children?: React.ReactNode }) => (
-    <h3 className="mb-1 mt-2.5 text-[13.5px] font-semibold">{children}</h3>
-  ),
-  table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="my-2 overflow-x-auto rounded-lg border border-line">
-      <table className="min-w-full border-collapse text-[12px]">{children}</table>
-    </div>
-  ),
-  th: ({ children }: { children?: React.ReactNode }) => (
-    <th className="border-b border-line bg-panel px-2 py-1 text-left font-medium">{children}</th>
-  ),
-  td: ({ children }: { children?: React.ReactNode }) => (
-    <td className="border-b border-line px-2 py-1 text-secondary">{children}</td>
-  ),
-};
-
-/** Desktop-style action row under an assistant reply. */
+/** Action row under an assistant reply (copy, feedback, details). */
 function MessageActions({ message }: { message: ChatMessage }) {
   const [copied, setCopied] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -145,7 +99,7 @@ function MessageActions({ message }: { message: ChatMessage }) {
     window.setTimeout(() => setCopied(false), 1200);
   };
 
-  const feedback = (kind: "good" | "bad" | "report") => {
+  const feedback = (kind: "good" | "bad") => {
     tapHaptic(8);
     void openExternal(
       `mailto:madhusudhant207@gmail.com?subject=${encodeURIComponent(
@@ -159,13 +113,31 @@ function MessageActions({ message }: { message: ChatMessage }) {
   return (
     <div className="mt-1">
       <div className="flex items-center gap-0.5">
-        <button type="button" onClick={() => void copy()} aria-label="Copy reply" title="Copy" className={action}>
-          {copied ? <span className="text-[9px] text-success">✓</span> : <IoCopyOutline size={13} />}
+        <button
+          type="button"
+          onClick={() => void copy()}
+          aria-label="Copy reply"
+          title="Copy"
+          className={action}
+        >
+          {copied ? <IoCheckmark size={13} className="text-success" /> : <IoCopyOutline size={13} />}
         </button>
-        <button type="button" onClick={() => feedback("good")} aria-label="Good response" title="Good response" className={action}>
+        <button
+          type="button"
+          onClick={() => feedback("good")}
+          aria-label="Good response"
+          title="Good response"
+          className={action}
+        >
           <IoThumbsUpSharp size={13} />
         </button>
-        <button type="button" onClick={() => feedback("bad")} aria-label="Bad response" title="Bad response" className={action}>
+        <button
+          type="button"
+          onClick={() => feedback("bad")}
+          aria-label="Bad response"
+          title="Bad response"
+          className={action}
+        >
           <IoThumbsDownSharp size={13} />
         </button>
         <button
@@ -179,9 +151,10 @@ function MessageActions({ message }: { message: ChatMessage }) {
           <IoInformationCircleOutline size={13} />
         </button>
       </div>
-      {showInfo && (
-        <p className="mt-1 text-[9.5px] leading-4 text-faint">
-          {message.model || "model"} · ↑{message.usage?.input ?? 0} ↓
+      {showInfo && (message.model || message.usage) && (
+        <p className="mt-1 flex items-center gap-1 text-[9.5px] leading-4 text-faint">
+          {message.model || "model"} · <IoArrowUp size={8} />
+          {message.usage?.input ?? 0} <IoArrowDown size={8} />
           {message.usage?.output ?? 0} tokens
         </p>
       )}
@@ -198,26 +171,30 @@ function MessageRow({
 }) {
   if (message.role === "user") {
     return (
-      <div className="msg-in ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-3.5 py-2 text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink">
+      <div className="msg-in ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent-soft px-3 py-1.5 text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink [overflow-wrap:anywhere]">
         {message.content}
         {message.attachments && message.attachments.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1">
-            {message.attachments.map((attachment) => (
+            {message.attachments.map((attachment, index) => (
               <span
-                key={attachment.name}
-                className="rounded bg-panel px-1.5 py-0.5 text-[9.5px] text-secondary"
+                key={`${attachment.name}-${index}`}
+                className="max-w-full truncate rounded bg-panel px-1.5 py-0.5 text-[9.5px] text-secondary"
                 title={attachment.note ?? attachment.mime}
               >
-                {attachment.kind === "image"
-                  ? "🖼"
-                  : attachment.kind === "video"
-                    ? "🎬"
-                    : attachment.kind === "pdf"
-                      ? "📄"
-                      : attachment.kind === "text"
-                        ? "📝"
-                        : "📎"}{" "}
-                {attachment.name}
+                <span className="inline-flex items-center gap-1">
+                  {attachment.kind === "image" ? (
+                    <IoImageOutline size={10} />
+                  ) : attachment.kind === "video" ? (
+                    <IoVideocamOutline size={10} />
+                  ) : attachment.kind === "pdf" ? (
+                    <IoDocumentTextOutline size={10} />
+                  ) : attachment.kind === "text" ? (
+                    <IoDocumentOutline size={10} />
+                  ) : (
+                    <IoAttachOutline size={10} />
+                  )}
+                  {attachment.name}
+                </span>
               </span>
             ))}
           </div>
@@ -226,9 +203,9 @@ function MessageRow({
     );
   }
   if (message.role === "assistant") {
-    if (!message.content.trim() && !message.streaming) return null;
+    if (!message.content.trim() && !message.streaming && !message.toolCalls?.length) return null;
     return (
-      <div className="msg-in max-w-[92%] text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink">
+      <div className="msg-in max-w-[92%] break-words text-[length:var(--chat-font-size,13px)] leading-[var(--chat-line-height,1.25)] text-ink [overflow-wrap:anywhere]">
         <div className="mb-1 flex items-center gap-1.5">
           <BrandMark
             brand={brandForAgent(message.provider ?? "openai", message.model ?? "")}
@@ -239,9 +216,16 @@ function MessageRow({
             {message.model || "agent"}
           </span>
         </div>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-          {message.content}
-        </ReactMarkdown>
+        <Markdown content={message.content} />
+        {message.toolCalls && message.toolCalls.length > 0 && (
+          <p className="mt-1 flex flex-wrap gap-1 text-[9.5px] text-faint">
+            {message.toolCalls.map((call) => (
+              <span key={call.id} className="rounded bg-panel px-1.5 py-0.5">
+                {call.name}
+              </span>
+            ))}
+          </p>
+        )}
         {message.streaming && (
           <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle" />
         )}
@@ -258,6 +242,11 @@ const MemoMessageRow = memo(MessageRow);
 
 function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
   const nodes: ReactNode[] = [];
+  // Correlate tool results with the args the assistant asked for.
+  const toolArgs = new Map<string, Record<string, unknown>>();
+  for (const message of messages) {
+    for (const call of message.toolCalls ?? []) toolArgs.set(call.id, call.args);
+  }
   // The action row belongs to the final reply, not every intermediate round.
   const lastAssistantIndex = messages.reduce(
     (last, message, index) => (message.role === "assistant" ? index : last),
@@ -266,28 +255,45 @@ function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
   for (let i = 0; i < messages.length; ) {
     const message = messages[i];
     if (message.role === 'tool') {
+      const groupStart = i;
       const group: ChatMessage[] = [];
       while (i < messages.length && messages[i].role === 'tool') {
         group.push(messages[i]);
         i += 1;
       }
-      const items: AgenticActivityType[] = group.map((entry, index) => ({
+      // Real index of the assistant message this activity round belongs to.
+      let assistantIndex = 0;
+      for (let j = groupStart - 1; j >= 0; j -= 1) {
+        if (messages[j].role === 'assistant') {
+          assistantIndex = j;
+          break;
+        }
+      }
+      const items: AgenticActivityType[] = group.map((entry) => ({
         id: entry.id,
-        messageIndex: index,
+        messageIndex: assistantIndex,
         tool: entry.toolName ?? 'tool',
-        args: {},
-        status: entry.ok ? 'done' : 'error',
-        output: entry.ok ? entry.content : undefined,
-        error: entry.ok ? undefined : entry.content,
+        args: entry.toolCallId ? (toolArgs.get(entry.toolCallId) ?? {}) : {},
+        status: entry.running
+          ? ('running' as const)
+          : entry.denied
+            ? ('denied' as const)
+            : entry.ok === false
+              ? ('error' as const)
+              : ('done' as const),
+        output: entry.running || entry.ok === false ? undefined : entry.content,
+        error: !entry.running && entry.ok === false ? entry.content : undefined,
+        durationMs: entry.durationMs,
       }));
       nodes.push(
-        <AgenticActivity
-          key={`activity-${group[0].id}`}
-          items={items}
-          pending={null}
-          onApprove={() => undefined}
-          onDeny={() => undefined}
-        />,
+        <Suspense key={`activity-${group[0].id}`} fallback={null}>
+          <AgenticActivity
+            items={items}
+            pending={null}
+            onApprove={() => undefined}
+            onDeny={() => undefined}
+          />
+        </Suspense>,
       );
     } else {
       nodes.push(
@@ -307,7 +313,12 @@ export default function App() {
       ? loaded
       : [{ id: uid("chat"), title: "New chat", messages: [], updatedAt: Date.now() }];
   });
-  const [activeSessionId, setActiveSessionId] = useState(() => sessions[0]?.id ?? "");
+  const [activeSessionId, setActiveSessionId] = useState(
+    () =>
+      loadActiveSessionId() ??
+      [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id ??
+      "",
+  );
   const [historyOpen, setHistoryOpen] = useState(false);
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
@@ -404,6 +415,11 @@ export default function App() {
     return onAuthChanged(() => void refreshAccount());
   }, [refreshAccount]);
 
+  // Signed-in keys are account-only; keep them out of local storage.
+  useEffect(() => {
+    setAccountKeyMode(!!account);
+  }, [account]);
+
   // Sign-in pulls the same user_settings row the desktop app uses; later local
   // edits are pushed back so both apps stay in sync.
   useEffect(() => {
@@ -414,7 +430,8 @@ export default function App() {
     void (async () => {
       const cloud = await fetchCloudSettings().catch(() => null);
       if (!alive) return;
-      if (cloud) {
+      const localAt = localStorage.getItem("struct-mobile.settings-updated.v1") ?? "";
+      if (cloud && cloud.updated_at > localAt) {
         applyingCloudRef.current = true;
         const current = settingsRef.current;
         const next: ProviderSettings = {
@@ -430,10 +447,18 @@ export default function App() {
         };
         setSettings(next);
         saveSettings(next);
+        // saveSettings stamps "now"; keep the cloud row's real timestamp so a
+        // stale row cannot win the next comparison.
+        try {
+          localStorage.setItem("struct-mobile.settings-updated.v1", cloud.updated_at);
+        } catch {
+          /* storage unavailable */
+        }
         window.setTimeout(() => {
           applyingCloudRef.current = false;
         }, 0);
       } else {
+        // Newer local settings (or no cloud row yet) win.
         void pushCloudSettings(settingsRef.current);
       }
       cloudSyncedRef.current = true;
@@ -481,19 +506,62 @@ export default function App() {
     );
     if (changed.length === 0) return;
     const timer = window.setTimeout(() => {
-      for (const session of changed) {
-        pushedChatsRef.current.set(session.id, session.updatedAt);
-      }
-      void pushCloudChats(changed);
+      const pending = changed.map((session) => ({ id: session.id, at: session.updatedAt }));
+      void pushCloudChats(changed).then((ok) => {
+        if (!ok) return; // retry on the next change
+        for (const entry of pending) pushedChatsRef.current.set(entry.id, entry.at);
+      });
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [sessions, account]);
+
+  // Token usage: pull the account's entries once per sign-in (id-deduped).
+  useEffect(() => {
+    if (!account) return;
+    let alive = true;
+    void fetchCloudUsage().then((entries) => {
+      if (alive && entries.length > 0) mergeUsageEntries(entries);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [account]);
 
   // Keep the chat list on disk (debounced: streaming updates it often).
   useEffect(() => {
     const timer = window.setTimeout(() => saveSessions(sessions), 500);
     return () => window.clearTimeout(timer);
   }, [sessions]);
+
+  // Flush the debounce when the app is backgrounded/closed so tool activity is
+  // never lost.
+  const sessionsRef = useRef(sessions);
+  useEffect(() => {
+    sessionsRef.current = sessions;
+  }, [sessions]);
+  useEffect(() => {
+    const flush = () => saveSessions(sessionsRef.current);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  // Remember which chat was open and repair the id after hydration/merge.
+  useEffect(() => {
+    if (activeSessionId) saveActiveSessionId(activeSessionId);
+  }, [activeSessionId]);
+  useEffect(() => {
+    if (sessions.length === 0) return;
+    if (sessions.some((session) => session.id === activeSessionId)) return;
+    const newest = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    setActiveSessionId(newest?.id ?? "");
+  }, [sessions, activeSessionId]);
 
   // Fire due reminders while the app is open.
   useEffect(() => {
@@ -677,7 +745,8 @@ export default function App() {
     abortRef.current = controller;
     try {
       await runAgent({
-        settings,
+        // Include remembered facts without mutating the saved system prompt.
+        settings: { ...settings, systemPrompt: settings.systemPrompt + memoryBlock() },
         history,
         tools: TOOL_SPECS,
         signal: controller.signal,
@@ -703,22 +772,61 @@ export default function App() {
               return next;
             });
           },
-          onToolStart: () => undefined,
-          onToolEnd: (call, result) =>
+          onToolStart: (call) =>
             setMessages((prev) => [
               ...prev,
               {
                 id: uid("tool"),
                 role: "tool",
                 toolName: call.name,
-                content: result.output,
-                ok: result.ok,
+                toolCallId: call.id,
+                content: "Running…",
+                running: true,
+                startedAt: Date.now(),
               },
             ]),
+          onToolEnd: (call, result) =>
+            setMessages((prev) => {
+              const content =
+                result.output.length > 12000
+                  ? `${result.output.slice(0, 12000)}\n… (truncated)`
+                  : result.output;
+              const index = prev.findLastIndex(
+                (message) =>
+                  message.role === "tool" &&
+                  message.toolCallId === call.id &&
+                  message.running,
+              );
+              if (index < 0) {
+                return [
+                  ...prev,
+                  {
+                    id: uid("tool"),
+                    role: "tool",
+                    toolName: call.name,
+                    toolCallId: call.id,
+                    content,
+                    ok: result.ok,
+                    denied: result.denied,
+                  },
+                ];
+              }
+              const next = [...prev];
+              next[index] = {
+                ...next[index],
+                content,
+                ok: result.ok,
+                denied: result.denied,
+                running: false,
+                durationMs: Date.now() - (next[index].startedAt ?? Date.now()),
+              };
+              return next;
+            }),
           requestApproval,
           onUsage: (usage) => {
             lastUsageRef.current = usage;
-            recordUsage({ ...usage, model: settings.model });
+            const entry = recordUsage({ ...usage, model: settings.model });
+            if (entry) void pushCloudUsage([entry]);
           },
           executeTool: (call) => {
             const blocked = toolBlocked(call);
@@ -758,7 +866,10 @@ export default function App() {
   const stop = () => abortRef.current?.abort();
 
   const newChat = () => {
-    if (busy) return;
+    if (busy) {
+      showToast("Stop the current run first.");
+      return;
+    }
     const session: MobileSession = {
       id: uid("chat"),
       title: "New chat",
@@ -767,6 +878,10 @@ export default function App() {
     };
     setSessions((prev) => [session, ...prev]);
     setActiveSessionId(session.id);
+    pendingFilesRef.current.clear();
+    setSwarmAgents([]);
+    setSwarmSelected("0");
+    setSwarmExpanded(false);
     setHistoryOpen(false);
     setError(null);
   };
@@ -787,14 +902,34 @@ export default function App() {
     });
 
   const selectSession = (id: string) => {
-    if (busy) return;
+    if (busy) {
+      showToast("Stop the current run first.");
+      return;
+    }
+    const session = sessions.find((entry) => entry.id === id);
+    if (session?.settings?.provider || session?.settings?.model) {
+      const provider = PROVIDERS.find((entry) => entry.id === session.settings?.provider);
+      updateSettings({
+        providerId: session.settings?.provider ?? settings.providerId,
+        model: session.settings?.model ?? settings.model,
+        ...(provider ? { baseUrl: provider.baseUrl } : {}),
+      });
+    }
+    // Transient composer state belongs to the chat it was typed in.
+    pendingFilesRef.current.clear();
+    setSwarmAgents([]);
+    setSwarmSelected("0");
+    setSwarmExpanded(false);
     setActiveSessionId(id);
     setHistoryOpen(false);
     setError(null);
   };
 
   const deleteSession = (id: string) => {
-    if (busy) return;
+    if (busy) {
+      showToast("Stop the current run first.");
+      return;
+    }
     if (account) void deleteCloudChat(id);
     const remaining = sessions.filter((session) => session.id !== id);
     const next =
@@ -808,8 +943,9 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-app text-ink">
       {reminderToast && (
-        <div className="pointer-events-none fixed inset-x-3 top-14 z-50 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
-          ⏰ {reminderToast}
+        <div className="pointer-events-none fixed inset-x-3 top-14 z-50 flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
+          <IoAlarmOutline size={12} className="shrink-0" />
+          {reminderToast}
         </div>
       )}
       {toast && (
@@ -818,11 +954,16 @@ export default function App() {
         </div>
       )}
       <header className="safe-top flex items-center gap-2 px-4 pb-2">
-        <img
+        <BrandMark
+          brand={brandForAgent(settings.providerId, settings.model)}
+          name={settings.model || "Agent"}
+          size={16}
+        />
+        {/* <img
           src={appIcon}
           alt="Struct"
           className="h-5 w-5 shrink-0  object-contain"
-        />
+        /> */}
         <div className="min-w-0 flex-1">
           {/* <p className="text-[13.5px] font-medium leading-4">Struct</p> */}
           <p className="truncate text-[10px] text-faint">
@@ -912,7 +1053,7 @@ export default function App() {
             </div> */}
           </div>
         ) : (
-          <div className="mx-auto flex max-w-2xl flex-col gap-2.5">
+          <div className="mx-auto flex max-w-2xl flex-col gap-2">
             {renderMessageGroups(messages)}
             {busy && (
               <div className="px-1 text-[12px]">
@@ -920,7 +1061,7 @@ export default function App() {
               </div>
             )}
             {error && (
-              <p className="rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] leading-4 text-danger">
+              <p className="break-words rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] leading-4 text-danger [overflow-wrap:anywhere]">
                 {error}
               </p>
             )}
@@ -934,7 +1075,7 @@ export default function App() {
           <div className="rounded-xl border border-line bg-panel/60 p-2">
             <div className="flex items-center justify-between px-1 pb-1">
               <p className="text-[9px] font-semibold uppercase tracking-[0.08em] text-faint">
-                Swarm · {swarmAgents.length}
+                Swarm  {swarmAgents.length}
               </p>
               <div className="flex items-center gap-0.5">
                 <button
@@ -944,7 +1085,7 @@ export default function App() {
                   title="Enlarge"
                   className="rounded px-1.5 text-[12px] leading-none text-faint transition hover:text-ink"
                 >
-                  ⤢
+                  <IoExpandOutline size={12} />
                 </button>
                 <button
                   type="button"
@@ -955,7 +1096,7 @@ export default function App() {
                   aria-label="Dismiss swarm"
                   className="rounded px-1.5 text-[13px] leading-none text-faint transition hover:text-ink"
                 >
-                  ×
+                  <IoClose size={13} />
                 </button>
               </div>
             </div>
@@ -1009,7 +1150,7 @@ export default function App() {
               onClick={() => setSwarmExpanded(false)}
               className="rounded-lg bg-panel px-3 py-1.5 text-[12px] text-secondary"
             >
-              Close
+              <IoClose/>
             </button>
           </header>
           <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
@@ -1092,6 +1233,7 @@ export default function App() {
       <footer className="safe-bottom bg-(--fill-0) px-2 pt-2">
         <div className="mx-auto max-w-2xl">
           <AIComposer
+            key={activeSessionId}
             placeholder="...."
             busy={busy}
             onSend={(text, detail) => {
@@ -1119,7 +1261,7 @@ export default function App() {
             defaultEffort="Medium"
             maxInputHeight={uiSettings.composerMaxHeight}
             ctrlEnterToSend={!uiSettings.enterToSend}
-            className="w-full"
+            className={`w-full ${uiSettings.customComposerBackground ? "composer-custom" : ""}`}
           />
           <p className="pb-1 pt-1 mx-5 text-[9px] text-faint">
             verify important info
@@ -1212,6 +1354,14 @@ export default function App() {
         accountLoading={accountLoading}
         onAccountRefresh={() => void refreshAccount()}
         onClearChats={() => {
+          if (busy) {
+            showToast("Stop the current run first.");
+            return;
+          }
+          if (account) {
+            for (const session of sessions) void deleteCloudChat(session.id);
+            pushedChatsRef.current.clear();
+          }
           const session: MobileSession = {
             id: uid("chat"),
             title: "New chat",

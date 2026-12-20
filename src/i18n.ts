@@ -111,3 +111,14 @@ export function useTranslation(_enabled = true) {
 export function translate(key: string, vars?: Vars): string {
   return interpolate((LOCALES[activeLanguage] ?? en)[key] ?? (en as Dictionary)[key] ?? key, vars);
 }
+
+/** Fraction of English keys this locale provides (0..1). */
+export function languageCoverage(language: string): number {
+  const dictionary = LOCALES[language] ?? {};
+  const total = Object.keys(en).length;
+  if (!total) return 0;
+  const translated = Object.keys(dictionary).filter(
+    (key) => (en as Dictionary)[key] !== undefined,
+  ).length;
+  return translated / total;
+}

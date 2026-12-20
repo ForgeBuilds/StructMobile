@@ -99,6 +99,7 @@ export async function runAgent(opts: {
           ? await callbacks.executeTool(call)
           : {
               ok: false,
+              denied: true,
               output:
                 "The user denied this tool call. Do not retry it; explain and offer alternatives.",
             };

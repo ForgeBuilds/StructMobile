@@ -7,7 +7,7 @@ import hljs from "highlight.js/lib/common";
 import type { AgenticActivity as AgenticActivityType, FsEntry, WebSearchResult } from "../agenticLite";
 import { TOOL_LABELS } from "../agenticLite";
 import "../editor.css";
-import { IoChevronForward, IoFolder } from "react-icons/io5";
+import { IoCheckmark, IoChevronForward, IoClose, IoDocumentOutline, IoFolder } from "react-icons/io5";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { IconSvgElement } from "@hugeicons/react";
 import {
@@ -262,7 +262,7 @@ function StructuredOutput({ item }: { item: AgenticActivityType }) {
               <tr key={i} className="border-t border-(--border) hover:bg-(--fill-2)">
                 <td className="px-2 py-1 text-[var(--text-primary)]">
                   <span className={e.is_dir ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"}>
-                    {e.is_dir ? <IoFolder/> : "📄 "}{e.name}
+                    {e.is_dir ? <IoFolder /> : <IoDocumentOutline />} {e.name}
                   </span>
                 </td>
                 <td className="px-2 py-1 text-right text-[var(--text-faint)]">
@@ -340,7 +340,7 @@ function StructuredOutput({ item }: { item: AgenticActivityType }) {
                     {agent.tools.map((tool, j) => (
                       <li key={j} className="truncate">
                         <span className={tool.ok ? "text-emerald-500" : "text-[var(--danger)]"}>
-                          {tool.ok ? "✓" : "✗"}
+                          {tool.ok ? <IoCheckmark size={11} /> : <IoClose size={11} />}
                         </span>{" "}
                         {tool.name}
                       </li>

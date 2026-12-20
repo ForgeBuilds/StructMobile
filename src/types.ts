@@ -25,6 +25,12 @@ export interface ChatMessage {
   ok?: boolean;
   /** True while the assistant text is still streaming. */
   streaming?: boolean;
+  /** Tool row is still executing. */
+  running?: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  /** The user refused this tool call. */
+  denied?: boolean;
   /** Model that produced this reply (for the info row). */
   model?: string;
   /** Provider id that produced this reply (for the brand mark). */
@@ -81,4 +87,6 @@ export interface ToolSpec {
 export interface ToolResult {
   ok: boolean;
   output: string;
+  /** The user refused the call (rendered as "denied", not "failed"). */
+  denied?: boolean;
 }

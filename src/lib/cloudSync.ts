@@ -31,7 +31,7 @@ export function fromDesktopProvider(id: string): string {
   return FROM_DESKTOP[id] ?? id;
 }
 
-async function currentUserId(): Promise<string | null> {
+export async function currentUserId(): Promise<string | null> {
   if (!isSupabaseConfigured) return null;
   const sb = supabase();
   if (!sb) return null;
@@ -84,17 +84,18 @@ export async function fetchCloudChats(): Promise<CloudChatRow[]> {
     .select("id,title,messages,settings,created_at,updated_at")
     .eq("user_id", userId)
     .order("updated_at", { ascending: false })
-    .limit(100);
+    .limit(500);
   if (error || !data) return [];
   return data as CloudChatRow[];
 }
 
-/** Upsert chats into the shared table, translating messages to the desktop shape. */
-export async function pushCloudChats(sessions: ChatSession[]): Promise<void> {
+/** Upsert chats into the shared table, translating messages to the desktop shape.
+ *  Returns false when any batch failed so the caller can retry later. */
+export async function pushCloudChats(sessions: ChatSession[]): Promise<boolean> {
   const userId = await currentUserId();
   const sb = supabase();
-  if (!userId || !sb || sessions.length === 0) return;
-  const rows = sessions.slice(0, 50).map((session) => ({
+  if (!userId || !sb || sessions.length === 0) return true;
+  const rows = sessions.slice(0, 500).map((session) => ({
     user_id: userId,
     id: session.id,
     title: session.title,
@@ -106,8 +107,10 @@ export async function pushCloudChats(sessions: ChatSession[]): Promise<void> {
     updated_at: new Date(session.updatedAt).toISOString(),
   }));
   for (let i = 0; i < rows.length; i += 20) {
-    await sb.from("chats").upsert(rows.slice(i, i + 20), { onConflict: "id" });
+    const { error } = await sb.from("chats").upsert(rows.slice(i, i + 20), { onConflict: "id" });
+    if (error) return false;
   }
+  return true;
 }
 
 /** Remove one synced chat (deleting a conversation on this device). */

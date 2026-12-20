@@ -164,7 +164,7 @@ export default function AccountActivityGraph({ userId }: { userId: string | null
               : hasChats
                 ? `${summary?.totalChats ?? 0} chat${summary?.totalChats === 1 ? "" : "s"} · last ${WEEKS} weeks · peak ${maxDaily}/day`
                 : "No Activity yet"}
-                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9px] uppercase tracking-wide text-[var(--text-faint)] mx-78">
+                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9px] uppercase tracking-wide text-[var(--text-faint)] mx-58">
           Less
           {LEVEL_COLORS.map((color) => (
             <span

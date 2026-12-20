@@ -1,5 +1,6 @@
 import { DEFAULT_SETTINGS, PROVIDERS } from "./providers";
 import type { ChatSession, ProviderSettings } from "./types";
+import { contentToText } from "./messageText";
 import { rustStateLoad, rustStateSave } from "./rust";
 
 const SETTINGS_KEY = "struct-mobile.settings.v1";
@@ -9,7 +10,11 @@ const ACTIVE_SESSION_KEY = "struct-mobile.active-session.v1";
 
 /** localStorage is the synchronous cache; Rust owns the durable copy. */
 function persist(key: string, value: string): void {
-  localStorage.setItem(key, value);
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* quota exceeded: Rust still gets the durable copy */
+  }
   void rustStateSave(key, value);
 }
 
@@ -44,8 +49,23 @@ export function loadSettings(): ProviderSettings {
   }
 }
 
+/** When signed in, provider keys live in the account, never on disk. */
+let accountKeyMode = false;
+export function setAccountKeyMode(value: boolean): void {
+  accountKeyMode = value;
+}
+
 export function saveSettings(settings: ProviderSettings): void {
-  persist(SETTINGS_KEY, JSON.stringify(settings));
+  // Never persist an account-managed key in local storage.
+  persist(
+    SETTINGS_KEY,
+    JSON.stringify(accountKeyMode ? { ...settings, apiKey: "" } : settings),
+  );
+  try {
+    localStorage.setItem("struct-mobile.settings-updated.v1", new Date().toISOString());
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export interface Note {
@@ -78,7 +98,17 @@ export type MobileSession = ChatSession;
 export function loadSessions(): MobileSession[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(SESSIONS_KEY) ?? "[]");
-    return Array.isArray(parsed) ? (parsed as MobileSession[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as MobileSession[]).map((session) => ({
+      ...session,
+      messages: Array.isArray(session.messages)
+        ? session.messages.map((message) => ({
+            ...message,
+            content: contentToText(message.content as unknown),
+            streaming: false,
+          }))
+        : [],
+    }));
   } catch {
     return [];
   }
@@ -86,4 +116,16 @@ export function loadSessions(): MobileSession[] {
 
 export function saveSessions(sessions: MobileSession[]): void {
   persist(SESSIONS_KEY, JSON.stringify(sessions));
+}
+
+export function loadActiveSessionId(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveSessionId(id: string | null): void {
+  persist(ACTIVE_SESSION_KEY, id ?? "");
 }

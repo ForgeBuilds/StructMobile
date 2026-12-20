@@ -271,7 +271,7 @@ export default function ChatHistorySidebar({
             )} */}
 
             {openMenuDef && (
-              <div className="panel-in absolute left-1.5 top-full z-50 mt-1 w-60 overflow-hidden rounded-[5px] bg-(--fill-0) p-[3px]">
+              <div className="panel-in absolute left-1.5 top-full z-50 mt-1 w-60 overflow-hidden rounded-[5px] bg-(--fill-1) p-[3px]">
                 {openMenuDef.items.map((item, i) => (
                   <button
                     key={i}
@@ -295,7 +295,7 @@ export default function ChatHistorySidebar({
             )}
           </div>
 
-          <div className="shrink-0 px-3 py-4">
+          <div className="shrink-0 px-3 py-2">
               <div className="flex shrink-0 items-center gap-1.5 px-2 py-2">
             <div className="relative min-w-0 flex-1">
               <IoSearch className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-faint)]" />
@@ -351,7 +351,7 @@ export default function ChatHistorySidebar({
               </p>
             )}
             {groups.map((group) => (
-              <div key={group.key} className="pt-3 first:pt-0">
+              <div key={group.key} className="pt-2 first:pt-0">
                 <p className="px-3 pb-1 text-[10.5px] text-[var(--text-faint)]">{group.label}</p>
                 {group.items.map((session) => {
                   const isActive = session.id === activeSessionId;
@@ -369,16 +369,16 @@ export default function ChatHistorySidebar({
                       <button
                         type="button"
                         onClick={() => onSelectSession(session.id)}
-                        className="min-w-0 flex-1 px-4 py-2 text-left"
+                        className="min-w-0 flex-1 px-4 py-1.5 text-left"
                       >
                         <span
-                          className={`block truncate text-[13px] ${
+                          className={`block truncate text-[12.5px] ${
                             isActive ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
                           }`}
                         >
                           {session.title || t("history.untitledChat")}
                         </span>
-                        <span className="mt-0.5 block truncate text-[10.5px] text-[var(--text-muted)]">
+                        <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">
                           {/* {formatRelative(session.updatedAt, t)} */}
                           {model ? `  ${model}` : ""}
                         </span>

@@ -1,17 +1,20 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import CanvasJSReact from "@canvasjs/react-charts";
 import {
   IoChatbubblesOutline,
   IoChevronBack,
+  IoChevronForward,
+  IoClose,
   IoColorPaletteOutline,
   IoExtensionPuzzle,
   IoFlashOutline,
+  IoGlobe,
   IoHardwareChipOutline,
   IoInformationCircleOutline,
   IoKeypadOutline,
+  IoOpenOutline,
   IoPersonCircleOutline,
   IoShieldCheckmarkOutline,
-  IoSparklesOutline,
   IoStatsChartOutline,
 } from "react-icons/io5";
 import AccountSection from "./AccountSection";
@@ -20,12 +23,15 @@ import type { ProviderSettings, ToolCategory } from "../types";
 import type { NeoUser, Profile } from "../lib/auth";
 import type { MobileUiSettings } from "../mobileSettings";
 import { ACCENT_SWATCHES } from "../mobileSettings";
-import { LANGUAGE_OPTIONS, setActiveLanguage, useTranslation } from "../i18n";
+import { LANGUAGE_OPTIONS, languageCoverage, setActiveLanguage, useTranslation } from "../i18n";
 import { TOOL_SPECS } from "../tools/registry";
 import { formatTokens, getUsage, last7Days, resetUsage, todayUsage } from "../tokenUsage";
 import { deleteAllCloudData } from "../lib/cloudSync";
 import { clearNotes, loadNotes, loadSessions } from "../store";
 import { connectGitHub, disconnectGitHub, githubAuth } from "../plugins";
+import { fetchRemoteKey, removeRemoteKey, saveRemoteKey } from "../lib/byok";
+import { toDesktopProvider } from "../lib/cloudSync";
+import { forgetFact, loadFacts } from "../memory";
 import appIcon from "../assets/images/icon.png";
 
 type SectionId =
@@ -45,25 +51,99 @@ interface SectionMeta {
   id: SectionId;
   label: string;
   hint: string;
+  /** Translation keys (English literals above are the fallback). */
+  labelKey: string;
+  hintKey: string;
   group: "Personal" | "Workspace" | "AI" | "System";
   icon: ReactNode;
 }
 
 const SECTIONS: SectionMeta[] = [
-  { id: "account", label: "Account", hint: "Profile, sync and signed-in devices", group: "Personal", icon: <IoPersonCircleOutline size={16} /> },
-  { id: "appearance", label: "Appearance", hint: "Theme, accent, type and motion", group: "Workspace", icon: <IoColorPaletteOutline size={16} /> },
-  { id: "chat", label: "Chat & Composer", hint: "Sending, approvals and the prompt bar", group: "Workspace", icon: <IoChatbubblesOutline size={16} /> },
-  { id: "tools", label: "Device tools", hint: "What the agent can do on this phone", group: "Workspace", icon: <IoFlashOutline size={16} /> },
-  { id: "plugins", label: "Plugins", hint: "Connected services and integrations", group: "Workspace", icon: <IoExtensionPuzzle size={16} /> },
-  { id: "shortcuts", label: "Shortcuts", hint: "Keys and gestures at a glance", group: "Workspace", icon: <IoKeypadOutline size={16} /> },
-  { id: "ai", label: "AI Providers", hint: "Provider, endpoint, model and key", group: "AI", icon: <IoHardwareChipOutline size={16} /> },
-  { id: "agent", label: "Agent", hint: "Approvals and tool permissions", group: "AI", icon: <IoSparklesOutline size={16} /> },
-  { id: "dashboard", label: "Dashboard", hint: "Token usage on this device", group: "AI", icon: <IoStatsChartOutline size={16} /> },
-  { id: "data", label: "Privacy & Data", hint: "Local and cloud data", group: "System", icon: <IoShieldCheckmarkOutline size={16} /> },
-  { id: "about", label: "About", hint: "Version, stack and links", group: "System", icon: <IoInformationCircleOutline size={16} /> },
+  { id: "account", label: "Account", hint: "Profile, sync and signed-in devices", labelKey: "settings.account", hintKey: "settings.hintAccount", group: "Personal", icon: <IoPersonCircleOutline size={16} /> },
+  { id: "appearance", label: "Appearance", hint: "Theme, accent, type and motion", labelKey: "settings.appearance", hintKey: "settings.hintAppearance", group: "Workspace", icon: <IoColorPaletteOutline size={16} /> },
+  { id: "chat", label: "Chat & Composer", hint: "Sending, approvals and the prompt bar", labelKey: "settings.chat", hintKey: "settings.hintChat", group: "Workspace", icon: <IoChatbubblesOutline size={16} /> },
+  { id: "tools", label: "Device tools", hint: "What the agent can do on this phone", labelKey: "settings.deviceTools", hintKey: "settings.hintTools", group: "Workspace", icon: <IoFlashOutline size={16} /> },
+  { id: "plugins", label: "Plugins", hint: "Connected services and integrations", labelKey: "settings.labelPlugins", hintKey: "settings.hintPlugins", group: "Workspace", icon: <IoExtensionPuzzle size={16} /> },
+  { id: "shortcuts", label: "Shortcuts", hint: "Keys and gestures at a glance", labelKey: "settings.shortcuts", hintKey: "settings.hintShortcuts", group: "Workspace", icon: <IoKeypadOutline size={16} /> },
+  { id: "ai", label: "AI Providers", hint: "Provider, endpoint, model and key", labelKey: "settings.aiProviders", hintKey: "settings.hintAi", group: "AI", icon: <IoHardwareChipOutline size={16} /> },
+  { id: "agent", label: "Agent", hint: "Approvals and tool permissions", labelKey: "settings.agent", hintKey: "settings.hintAgent", group: "AI", icon: <IoGlobe size={16} /> },
+  { id: "dashboard", label: "Dashboard", hint: "Token usage on this device", labelKey: "settings.dashboard", hintKey: "settings.hintDashboard", group: "AI", icon: <IoStatsChartOutline size={16} /> },
+  { id: "data", label: "Privacy & Data", hint: "Local and cloud data", labelKey: "settings.privacy", hintKey: "settings.hintPrivacy", group: "System", icon: <IoShieldCheckmarkOutline size={16} /> },
+  { id: "about", label: "About", hint: "Version, stack and links", labelKey: "settings.about", hintKey: "settings.hintAbout", group: "System", icon: <IoInformationCircleOutline size={16} /> },
 ];
 
 const GROUPS: Array<SectionMeta["group"]> = ["Personal", "Workspace", "AI", "System"];
+
+/** Quick starting points for custom app backgrounds (dark + soft light). */
+const BG_PRESETS = [
+  "#000000",
+  "#0b0f14",
+  "#101418",
+  "#16110d",
+  "#0d1512",
+  "#ececec",
+  "#e9e4da",
+  "#e6edf5",
+];
+
+/** Prompt-bar backgrounds that keep the composer readable. */
+const COMPOSER_PRESETS = ["#0b0b0b", "#151515", "#1d1a2b", "#0d1a14", "#e3e3e3", "#eee7da"];
+
+/** Token split ring, migrated from the desktop dashboard. */
+function TokenShareRing({
+  label,
+  tokens,
+  percent,
+  color,
+}: {
+  label: string;
+  tokens: number;
+  percent: number;
+  color: string;
+}) {
+  const radius = 30;
+  const circumference = 2 * Math.PI * radius;
+  const boundedPercent = Math.max(0, Math.min(100, percent));
+  return (
+    <div
+      className="flex items-center gap-2 rounded-xl bg-app px-2.5 py-2"
+      role="img"
+      aria-label={`${label}: ${boundedPercent}%, ${tokens.toLocaleString()} tokens`}
+    >
+      <svg viewBox="0 0 72 72" className="h-16 w-16 shrink-0 -rotate-90">
+        <circle cx="36" cy="36" r={radius} fill="none" stroke="var(--fill-3)" strokeWidth="7" />
+        <circle
+          cx="36"
+          cy="36"
+          r={radius}
+          fill="none"
+          stroke={color}
+          strokeWidth="7"
+          strokeLinecap="round"
+          strokeDasharray={`${(circumference * boundedPercent) / 100} ${circumference}`}
+        />
+        <text
+          x="36"
+          y="36"
+          dominantBaseline="central"
+          textAnchor="middle"
+          fill="var(--app-ink)"
+          fontSize="13"
+          fontWeight="600"
+          transform="rotate(90 36 36)"
+        >
+          {boundedPercent}%
+        </text>
+      </svg>
+      <div className="min-w-0">
+        <p className="truncate text-[10px] text-muted">{label}</p>
+        <p className="mt-0.5 text-[12.5px] font-semibold tabular-nums text-ink">
+          {formatTokens(tokens)}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 const CanvasJSChart = CanvasJSReact.CanvasJSChart;
 
@@ -131,7 +211,7 @@ function TokenUsageChart({
 }
 
 const inputClass =
-  "h-10 w-full min-w-0 rounded-xl bg-app px-3 text-[12.5px] text-ink outline-none placeholder:text-faint";
+  "h-10 w-full min-w-0 rounded-xl bg-(--fill-2) px-3 text-[12.5px] text-ink outline-none placeholder:text-faint ";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -332,10 +412,75 @@ export default function SettingsPanel({
   const [githubNotice, setGithubNotice] = useState("");
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const { language } = useTranslation();
+  const [keyDraft, setKeyDraft] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyState, setKeyState] = useState<"none" | "checking" | "stored">("none");
+  const [keyMsg, setKeyMsg] = useState("");
+  const [memoryVersion, setMemoryVersion] = useState(0);
+  const { t, language } = useTranslation();
   void usageTick;
 
+  // Signed-in keys live in the account: mirror the stored one into memory.
+  useEffect(() => {
+    if (!account) {
+      setKeyState("none");
+      return;
+    }
+    let alive = true;
+    setKeyState("checking");
+    void fetchRemoteKey(toDesktopProvider(settings.providerId))
+      .then((key) => {
+        if (!alive) return;
+        setKeyState(key ? "stored" : "none");
+        if (key) onSettingsChange({ apiKey: key });
+      })
+      .catch(() => {
+        if (alive) setKeyState("none");
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the account/provider changes
+  }, [account, settings.providerId]);
+
   if (!open) return null;
+
+  const facts = loadFacts();
+  void memoryVersion;
+
+  /** Persist the provider key in the account (never on disk when signed in). */
+  const saveKeyToAccount = async () => {
+    const value = keyDraft.trim();
+    if (!value) return;
+    setKeyBusy(true);
+    setKeyMsg("");
+    try {
+      await saveRemoteKey(toDesktopProvider(settings.providerId), value);
+      onSettingsChange({ apiKey: value });
+      setKeyState("stored");
+      setKeyDraft("");
+      setKeyMsg("Key saved to your account.");
+    } catch (error) {
+      setKeyMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const removeKeyFromAccount = async () => {
+    setKeyBusy(true);
+    setKeyMsg("");
+    try {
+      await removeRemoteKey(toDesktopProvider(settings.providerId));
+      onSettingsChange({ apiKey: "" });
+      setKeyState("none");
+      setKeyMsg("Key removed from your account.");
+    } catch (error) {
+      setKeyMsg(error instanceof Error ? error.message : String(error));
+    } finally {
+      setKeyBusy(false);
+    }
+  };
 
   /** Probe the configured endpoint's /models list with the current key. */
   const testConnection = async () => {
@@ -376,7 +521,7 @@ export default function SettingsPanel({
   const normalized = query.trim().toLowerCase();
   const filtered = normalized
     ? SECTIONS.filter((item) =>
-        `${item.label} ${item.hint} ${item.group}`.toLowerCase().includes(normalized),
+        `${t(item.labelKey)} ${t(item.hintKey)} ${item.group}`.toLowerCase().includes(normalized),
       )
     : SECTIONS;
 
@@ -388,7 +533,7 @@ export default function SettingsPanel({
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-app">
-      <header className="safe-top flex items-center gap-2 border-b border-line px-3 pb-2">
+      <header className="safe-top flex items-center gap-2  px-3 pb-2">
         {active && (
           <button
             type="button"
@@ -401,24 +546,24 @@ export default function SettingsPanel({
         )}
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-[15px] font-medium text-ink">
-            {active ? active.label : "Settings"}
+            {active ? t(active.labelKey) : t("app.settings")}
           </h1>
           <p className="truncate text-[10.5px] text-faint">
-            {active ? active.hint : "Account, appearance, AI, agent and data"}
+            {active ? t(active.hintKey) : "Account, appearance, AI, agent and data"}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="shrink-0 rounded-lg bg-panel px-3 py-1.5 text-[12px] text-secondary"
+          className="shrink-0 rounded-lg bg-transparent px-2 py-2 text-[12px] text-secondary"
         >
-          Done
+          <IoClose/>
         </button>
       </header>
 
       <div className="scroll-area min-h-0 flex-1 overflow-y-auto">
         {!active ? (
-          <div className="px-3 py-3">
+          <div className="px-3 py-3 ">
             <input
               type="text"
               value={query}
@@ -441,25 +586,25 @@ export default function SettingsPanel({
                   <p className="px-2 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.08em] text-faint">
                     {group}
                   </p>
-                  <div className="overflow-hidden rounded-xl border border-line">
+                  <div className="overflow-hidden rounded-xl">
                     {items.map((item, index) => (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => setSection(item.id)}
                         className={`flex w-full items-center gap-3 bg-panel/30 px-3 py-3 text-left transition active:bg-panel ${
-                          index > 0 ? "border-t border-line" : ""
+                          index > 0 ? "" : ""
                         }`}
                       >
                         <span className="shrink-0 text-muted">{item.icon}</span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] text-ink">{item.label}</span>
+                          <span className="block text-[13px] text-ink">{t(item.labelKey)}</span>
                           <span className="block truncate text-[10.5px] text-faint">
-                            {item.hint}
+                            {t(item.hintKey)}
                           </span>
                         </span>
                         <span aria-hidden className="shrink-0 text-[12px] text-faint">
-                          ›
+                          <IoChevronForward size={12} />
                         </span>
                       </button>
                     ))}
@@ -520,6 +665,89 @@ export default function SettingsPanel({
                     />
                   </div>
                 </Group>
+                <Group title="Backgrounds">
+                  <Row
+                    title="App background"
+                    description="Overrides the theme surfaces; ink and borders adapt."
+                    stacked
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {BG_PRESETS.map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          title={color}
+                          aria-label={`Background ${color}`}
+                          onClick={() => onUiChange({ customBackground: color })}
+                          className={`h-6 w-6 rounded-full border transition ${
+                            ui.customBackground === color
+                              ? "border-ink"
+                              : "border-line-strong hover:border-muted"
+                          }`}
+                          style={{ background: color }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="Custom app background"
+                        value={
+                          ui.customBackground ??
+                          (document.documentElement.dataset.theme === "light"
+                            ? "#ececec"
+                            : "#000000")
+                        }
+                        onChange={(event) =>
+                          onUiChange({ customBackground: event.target.value })
+                        }
+                        className="h-7 w-9 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                      />
+                      {ui.customBackground && (
+                        <QuietButton onClick={() => onUiChange({ customBackground: null })}>
+                          Reset
+                        </QuietButton>
+                      )}
+                    </div>
+                  </Row>
+                  <Row
+                    title="Prompt bar background"
+                    description="Text, icons and pills stay readable on top."
+                    stacked
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {COMPOSER_PRESETS.map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          title={color}
+                          aria-label={`Prompt bar ${color}`}
+                          onClick={() => onUiChange({ customComposerBackground: color })}
+                          className={`h-6 w-6 rounded-full border transition ${
+                            ui.customComposerBackground === color
+                              ? "border-ink"
+                              : "border-line-strong hover:border-muted"
+                          }`}
+                          style={{ background: color }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="Custom prompt bar background"
+                        value={ui.customComposerBackground ?? "#0b0b0b"}
+                        onChange={(event) =>
+                          onUiChange({ customComposerBackground: event.target.value })
+                        }
+                        className="h-7 w-9 cursor-pointer rounded border border-line bg-transparent p-0.5"
+                      />
+                      {ui.customComposerBackground && (
+                        <QuietButton
+                          onClick={() => onUiChange({ customComposerBackground: null })}
+                        >
+                          Match app
+                        </QuietButton>
+                      )}
+                    </div>
+                  </Row>
+                </Group>
                 <Group title="Language">
                   <Row
                     title="Interface language"
@@ -537,6 +765,11 @@ export default function SettingsPanel({
                       ))}
                     </select>
                   </Row>
+                  <p className="px-2 pb-3 text-[10px] leading-4 text-faint">
+                    {language === "English"
+                      ? "English is the source language."
+                      : `${Math.round(languageCoverage(language) * 100)}% translated · missing strings fall back to English.`}
+                  </p>
                 </Group>
                 <Group title="Type & motion">
                   <Row title="Interface font" description="Applies to the whole app.">
@@ -674,19 +907,73 @@ export default function SettingsPanel({
                       onChange={(requires) => onSettingsChange({ keyOptional: !requires })}
                     />
                   </Row>
-                  {!settings.keyOptional && (
-                    <Row title="API key" description="Stored on this device; sent only to your provider." stacked>
-                      <input
-                        type="password"
-                        value={settings.apiKey}
-                        onChange={(event) => onSettingsChange({ apiKey: event.target.value })}
-                        placeholder="sk-…"
-                        autoComplete="off"
-                        spellCheck={false}
-                        className={`${inputClass} w-full`}
-                      />
-                    </Row>
-                  )}
+                  {!settings.keyOptional &&
+                    (account ? (
+                      <Row
+                        title="API key"
+                        description={
+                          keyState === "stored"
+                            ? "Stored encrypted in your Struct account."
+                            : "Saved encrypted (AES-256-GCM) in your Struct account, never on disk."
+                        }
+                        stacked
+                      >
+                        <div className="flex w-full items-center gap-2">
+                          <input
+                            type="password"
+                            value={keyDraft}
+                            onChange={(event) => setKeyDraft(event.target.value)}
+                            placeholder={
+                              keyState === "stored"
+                                ? "•••• stored — paste to replace"
+                                : keyState === "checking"
+                                  ? "Checking your account…"
+                                  : "sk-…"
+                            }
+                            autoComplete="off"
+                            spellCheck={false}
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void saveKeyToAccount()}
+                            disabled={!keyDraft.trim() || keyBusy}
+                            className="shrink-0 rounded-lg bg-accent px-3 py-2 text-[11.5px] font-medium text-on-accent disabled:opacity-40"
+                          >
+                            {keyBusy ? "Saving…" : "Save"}
+                          </button>
+                          {keyState === "stored" && (
+                            <button
+                              type="button"
+                              onClick={() => void removeKeyFromAccount()}
+                              disabled={keyBusy}
+                              className="shrink-0 rounded-lg bg-app px-2.5 py-2 text-[11px] text-danger disabled:opacity-40"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        {keyMsg && (
+                          <p className="w-full text-[10px] leading-4 text-muted">{keyMsg}</p>
+                        )}
+                      </Row>
+                    ) : (
+                      <Row
+                        title="API key"
+                        description="Stored on this device; sent only to your provider. Sign in from Account to keep keys in your account instead."
+                        stacked
+                      >
+                        <input
+                          type="password"
+                          value={settings.apiKey}
+                          onChange={(event) => onSettingsChange({ apiKey: event.target.value })}
+                          placeholder="sk-…"
+                          autoComplete="off"
+                          spellCheck={false}
+                          className={inputClass}
+                        />
+                      </Row>
+                    ))}
                 </Group>
                 <p className="px-1 pb-4 text-[10px] leading-4 text-faint">
                   Pointing at a local server? Use http://127.0.0.1:PORT/v1 on the same machine,
@@ -772,18 +1059,6 @@ export default function SettingsPanel({
                     />
                   </Row>
                 </Group>
-                <Group title="Messages">
-                  <Row title="Chat font size" description="Also available under Appearance.">
-                    <Slider
-                      value={ui.chatFontSize}
-                      min={11}
-                      max={20}
-                      step={0.5}
-                      unit="px"
-                      onChange={(chatFontSize) => onUiChange({ chatFontSize })}
-                    />
-                  </Row>
-                </Group>
               </>
             )}
 
@@ -849,6 +1124,29 @@ export default function SettingsPanel({
                       {usage.requests}
                     </span>
                   </Row>
+                </Group>
+                <Group title="Token share">
+                  <div className="grid grid-cols-2 gap-2 p-3">
+                    {(() => {
+                      const total = today.input + today.output;
+                      return (
+                        <>
+                          <TokenShareRing
+                            label="Input"
+                            tokens={today.input}
+                            percent={total ? Math.round((today.input / total) * 100) : 0}
+                            color="var(--app-accent)"
+                          />
+                          <TokenShareRing
+                            label="Output"
+                            tokens={today.output}
+                            percent={total ? Math.round((today.output / total) * 100) : 0}
+                            color="var(--app-success)"
+                          />
+                        </>
+                      );
+                    })()}
+                  </div>
                 </Group>
                 <Group title="Last 7 days">
                   <div className="px-3 py-3">
@@ -1041,25 +1339,73 @@ export default function SettingsPanel({
                     </p>
                   )}
                 </Group>
-                <Group title="Desktop integrations">
+                <Group title="On this phone">
                   {[
-                    ["Gmail", "Native mail access"],
-                    ["Spotify", "Loopback OAuth login"],
-                    ["Google Calendar", "Loopback OAuth login"],
-                    ["FreeCAD", "Local CAD bridge"],
-                    ["Higgsfield", "Desktop key storage"],
-                    ["MCP servers", "Local process bridge"],
+                    ["Memory", "Facts saved across chats and injected into new ones"],
+                    ["Calendar invites", "Creates .ics events and opens the share sheet"],
+                    ["Documents", "Writes Markdown/HTML files and shares them"],
+                    ["Phone & SMS", "Opens the dialer and messages app"],
+                    ["GitHub", "Repos, issues and issue creation"],
+                    ["Agent swarms", "Named sub-agents working in parallel"],
                   ].map(([name, reason]) => (
                     <Row key={name} title={name} description={reason}>
+                      <span className="rounded-full bg-success/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-success">
+                        Ready
+                      </span>
+                    </Row>
+                  ))}
+                  <Row
+                    title="Memory"
+                    description={
+                      facts.length > 0
+                        ? `${facts.length} saved fact${facts.length === 1 ? "" : "s"} · included in new chats`
+                        : "The agent can save facts with remember_fact."
+                    }
+                  >
+                    {facts.length > 0 && (
+                      <QuietButton
+                        onClick={() => {
+                          for (const fact of facts) forgetFact(fact.id);
+                          setMemoryVersion((value) => value + 1);
+                        }}
+                      >
+                        Clear
+                      </QuietButton>
+                    )}
+                  </Row>
+                  {facts.slice(0, 8).map((fact) => (
+                    <Row key={fact.id} title={fact.text}>
+                      <QuietButton
+                        onClick={() => {
+                          forgetFact(fact.id);
+                          setMemoryVersion((value) => value + 1);
+                        }}
+                      >
+                        Forget
+                      </QuietButton>
+                    </Row>
+                  ))}
+                </Group>
+                <Group title="Connectors">
+                  {[
+                    ["Gmail / Outlook", "Email search, drafts and sending", "OAuth"],
+                    ["Google Calendar / Drive", "Events and documents", "OAuth"],
+                    ["Notion / Slack / Teams", "Docs and messaging", "OAuth"],
+                    ["Spotify / X", "Music and social search", "OAuth"],
+                    ["Shopping & travel", "Orders, bookings and payments", "Backend"],
+                    ["Finance dashboards", "Accounts and spending", "Backend"],
+                    ["FreeCAD / local MCP", "Local desktop processes", "Desktop"],
+                  ].map(([name, reason, badge]) => (
+                    <Row key={name} title={name} description={reason}>
                       <span className="rounded-full bg-app px-2 py-0.5 text-[9px] uppercase tracking-wide text-faint">
-                        Desktop
+                        {badge}
                       </span>
                     </Row>
                   ))}
                 </Group>
                 <p className="px-1 text-[10.5px] leading-4 text-faint">
-                  Only integrations that can run inside a phone webview are enabled here. The
-                  desktop app keeps the rest.
+                  Connectors that need a third-party OAuth app or a backend stay in the
+                  desktop app. Everything that can run inside a phone webview is enabled here.
                 </p>
               </>
             )}
@@ -1091,7 +1437,7 @@ export default function SettingsPanel({
                       className="flex items-center justify-between gap-3 px-3 py-3 text-[12.5px] text-secondary transition hover:bg-panel"
                     >
                       {label}
-                      <span aria-hidden className="text-faint">↗</span>
+                      <IoOpenOutline size={12} className="text-faint" />
                     </a>
                   ))}
                 </Group>
