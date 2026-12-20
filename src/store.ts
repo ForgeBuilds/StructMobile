@@ -1,9 +1,30 @@
 import { DEFAULT_SETTINGS, PROVIDERS } from "./providers";
 import type { ChatSession, ProviderSettings } from "./types";
+import { rustStateLoad, rustStateSave } from "./rust";
 
 const SETTINGS_KEY = "struct-mobile.settings.v1";
 const NOTES_KEY = "struct-mobile.notes.v1";
 const SESSIONS_KEY = "struct-mobile.sessions.v1";
+const ACTIVE_SESSION_KEY = "struct-mobile.active-session.v1";
+
+/** localStorage is the synchronous cache; Rust owns the durable copy. */
+function persist(key: string, value: string): void {
+  localStorage.setItem(key, value);
+  void rustStateSave(key, value);
+}
+
+/** Pull Rust-backed state into the synchronous localStorage cache at boot. */
+export async function hydrateFromRust(): Promise<boolean> {
+  let found = false;
+  for (const key of [SETTINGS_KEY, NOTES_KEY, SESSIONS_KEY, ACTIVE_SESSION_KEY]) {
+    const raw = await rustStateLoad(key);
+    if (raw !== null) {
+      localStorage.setItem(key, raw);
+      found = true;
+    }
+  }
+  return found;
+}
 
 export function loadSettings(): ProviderSettings {
   try {
@@ -24,7 +45,7 @@ export function loadSettings(): ProviderSettings {
 }
 
 export function saveSettings(settings: ProviderSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  persist(SETTINGS_KEY, JSON.stringify(settings));
 }
 
 export interface Note {
@@ -44,12 +65,12 @@ export function loadNotes(): Note[] {
 
 export function addNote(text: string): Note {
   const note: Note = { id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text, at: Date.now() };
-  localStorage.setItem(NOTES_KEY, JSON.stringify([note, ...loadNotes()].slice(0, 200)));
+  persist(NOTES_KEY, JSON.stringify([note, ...loadNotes()].slice(0, 200)));
   return note;
 }
 
 export function clearNotes(): void {
-  localStorage.removeItem(NOTES_KEY);
+  persist(NOTES_KEY, "[]");
 }
 
 export type MobileSession = ChatSession;
@@ -64,5 +85,5 @@ export function loadSessions(): MobileSession[] {
 }
 
 export function saveSessions(sessions: MobileSession[]): void {
-  localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+  persist(SESSIONS_KEY, JSON.stringify(sessions));
 }

@@ -1,8 +1,4 @@
-import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { FileAttachment } from "./types";
-
-GlobalWorkerOptions.workerSrc = workerUrl;
 
 const TEXT_EXT =
   /\.(txt|md|markdown|json|csv|tsv|xml|ya?ml|toml|ini|log|ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|php|sql|sh|bash|zsh|css|scss|html?)$/i;
@@ -19,7 +15,11 @@ function readDataUrl(file: File): Promise<string> {
 }
 
 async function pdfText(file: File): Promise<string> {
-  const task = getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  // pdfjs is ~1 MB: load it only when a PDF is actually attached.
+  const pdfjs = await import("pdfjs-dist");
+  const workerUrl = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   const doc = await task.promise;
   try {
     const pages = Math.min(doc.numPages, MAX_PDF_PAGES);

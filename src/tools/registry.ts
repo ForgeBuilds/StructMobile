@@ -3,6 +3,7 @@ import type { ToolResult, ToolSpec } from "../types";
 import * as native from "./native";
 import { GITHUB_TOOL_SPECS, executeGitHubTool, isGitHubTool } from "../plugins";
 import { addReminder, cancelReminder, loadReminders } from "../reminders";
+import { rustDeviceInfo } from "../rust";
 import type { SwarmAgentSpec } from "../swarm";
 
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
@@ -198,8 +199,19 @@ export async function executeTool(
 ): Promise<ToolResult> {
   try {
     switch (name) {
-      case "device_info":
-        return ok(native.deviceInfo());
+      case "device_info": {
+        const rust = await rustDeviceInfo();
+        return ok(
+          native.deviceInfo() +
+            (rust
+              ? `\nNative runtime: ${rust.os}/${rust.arch} · ${rust.cpuCount} cores · ${
+                  rust.memoryBytes
+                    ? `${(rust.memoryBytes / 1e9).toFixed(1)} GB RAM`
+                    : "RAM unknown"
+                }`
+              : ""),
+        );
+      }
       case "get_time":
         return ok(new Date().toString());
       case "read_clipboard":

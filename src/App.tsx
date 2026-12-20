@@ -1,31 +1,33 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { runAgent, uid } from "./agent";
-import { loadSessions, loadSettings, saveSessions, saveSettings, type MobileSession } from "./store";
+import { hydrateFromRust, loadSessions, loadSettings, saveSessions, saveSettings, type MobileSession } from "./store";
 import { PROVIDERS, transcribeAudio } from "./providers";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
-import { toAttachment } from "./attachments";
 import ApprovalSheet from "./components/ApprovalSheet";
 import AskUserSheet, { type UserQuestion } from "./components/AskUserSheet";
-import SettingsPanel from "./components/SettingsPanel";
 import AIComposer, { type ComposerModel } from "./components/ui/AIComposer";
+// Heavy panels load on demand (CanvasJS, account stack, history menus).
+const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
+const ChatHistorySidebar = lazy(() => import("./components/ChatHistorySidebar"));
+const AgenticActivity = lazy(() => import("./components/AgenticActivity"));
 import { applyUiSettings, loadUiSettings, saveUiSettings, type MobileUiSettings } from "./mobileSettings";
 import { recordUsage } from "./tokenUsage";
 import AgentRelay from "./components/AgentRelay";
-import ChatHistorySidebar from "./components/ChatHistorySidebar";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
 import { openExternal, tapHaptic } from "./tools/native";
 import {
   IoCopyOutline,
   IoInformationCircleOutline,
+  IoSettingsOutline,
   IoThumbsDownSharp,
   IoThumbsUpSharp,
 } from "react-icons/io5";
-import AgenticActivity from "./components/AgenticActivity";
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
+import appIcon from "./assets/images/icon.png";
 import ThinkingIndicator from "./components/ThinkingIndicator";
 import BlurText from "./components/BlurText";
 import BrandMark from "./components/BrandMark";
@@ -35,28 +37,28 @@ import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile }
 import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvider, pushCloudChats, pushCloudSettings } from "./lib/cloudSync";
 import { mergeCloudSessions } from "./chatSync";
 
-const SUGGESTIONS = [
-  {
-    label: "What can you do?",
-    desc: "See the tools this phone agent has",
-    prompt: "What can you do on this phone?",
-  },
-  {
-    label: "Summarize my clipboard",
-    desc: "Read what you copied",
-    prompt: "Summarize what's on my clipboard",
-  },
-  {
-    label: "Where am I?",
-    desc: "Ask for your approximate location",
-    prompt: "Where am I right now?",
-  },
-  {
-    label: "Save a note",
-    desc: "Keep a reminder on this device",
-    prompt: "Save a note: buy oat milk",
-  },
-];
+// const SUGGESTIONS = [
+//   {
+//     label: "What can you do?",
+//     desc: "See the tools this phone agent has",
+//     prompt: "What can you do on this phone?",
+//   },
+//   {
+//     label: "Summarize my clipboard",
+//     desc: "Read what you copied",
+//     prompt: "Summarize what's on my clipboard",
+//   },
+//   {
+//     label: "Where am I?",
+//     desc: "Ask for your approximate location",
+//     prompt: "Where am I right now?",
+//   },
+//   {
+//     label: "Save a note",
+//     desc: "Keep a reminder on this device",
+//     prompt: "Save a note: buy oat milk",
+//   },
+// ];
 
 /** Stable fallback so the scroll effect does not re-run every render. */
 const EMPTY_MESSAGES: ChatMessage[] = [];
@@ -252,6 +254,8 @@ function MessageRow({
   return null;
 }
 
+const MemoMessageRow = memo(MessageRow);
+
 function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
   const nodes: ReactNode[] = [];
   // The action row belongs to the final reply, not every intermediate round.
@@ -287,7 +291,7 @@ function renderMessageGroups(messages: ChatMessage[]): ReactNode[] {
       );
     } else {
       nodes.push(
-        <MessageRow key={message.id} message={message} showActions={i === lastAssistantIndex} />,
+        <MemoMessageRow key={message.id} message={message} showActions={i === lastAssistantIndex} />,
       );
       i += 1;
     }
@@ -326,6 +330,14 @@ export default function App() {
     );
   };
   const [busy, setBusy] = useState(false);
+  // Adopt the durable Rust copy once the native store answers.
+  useEffect(() => {
+    void hydrateFromRust().then((found) => {
+      if (!found) return;
+      setSettings(loadSettings());
+      setSessions(loadSessions());
+    });
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [pendingApproval, setPendingApproval] = useState<ToolCall | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<UserQuestion | null>(null);
@@ -805,15 +817,17 @@ export default function App() {
           {toast}
         </div>
       )}
-      <header className="safe-top flex items-center gap-2 border-b border-line px-4 pb-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-[13px] font-semibold text-accent">
-          S
-        </div>
+      <header className="safe-top flex items-center gap-2 px-4 pb-2">
+        <img
+          src={appIcon}
+          alt="Struct"
+          className="h-5 w-5 shrink-0  object-contain"
+        />
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium leading-4">Struct</p>
+          {/* <p className="text-[13.5px] font-medium leading-4">Struct</p> */}
           <p className="truncate text-[10px] text-faint">
             {settings.model || "No model selected"}
-          </p>
+          </p> 
         </div>
         <button
           type="button"
@@ -861,19 +875,7 @@ export default function App() {
           title="Settings"
           className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M12 15.2a3.2 3.2 0 100-6.4 3.2 3.2 0 000 6.4Z"
-              stroke="currentColor"
-              strokeWidth="1.6"
-            />
-            <path
-              d="M19.4 13.5a7.6 7.6 0 000-3l1.8-1.4-1.9-3.3-2.2.9a7.7 7.7 0 00-2.6-1.5L14.2 3h-3.8l-.3 2.2a7.7 7.7 0 00-2.6 1.5l-2.2-.9-1.9 3.3 1.8 1.4a7.6 7.6 0 000 3l-1.8 1.4 1.9 3.3 2.2-.9a7.7 7.7 0 002.6 1.5l.4 2.2h3.8l.3-2.2a7.7 7.7 0 002.6-1.5l2.2.9 1.9-3.3-1.9-1.4Z"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
-          </svg>
+         <IoSettingsOutline/>
         </button>
       </header>
 
@@ -891,10 +893,9 @@ export default function App() {
               distance={36}
             />
             <p className="mt-1.5 max-w-xs text-[11.5px] leading-5 text-muted">
-              A phone-sized agent: clipboard, notifications, sharing, location and notes
-              on this device.
+             
             </p>
-            <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {/* <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-1.5 sm:grid-cols-2">
               {SUGGESTIONS.map((suggestion) => (
                 <button
                   key={suggestion.label}
@@ -908,7 +909,7 @@ export default function App() {
                   <span className="block text-[10.5px] text-faint">{suggestion.desc}</span>
                 </button>
               ))}
-            </div>
+            </div> */}
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-2.5">
@@ -933,7 +934,7 @@ export default function App() {
           <div className="rounded-xl border border-line bg-panel/60 p-2">
             <div className="flex items-center justify-between px-1 pb-1">
               <p className="text-[9px] font-semibold uppercase tracking-[0.08em] text-faint">
-                Agent swarm · {swarmAgents.length}
+                Swarm · {swarmAgents.length}
               </p>
               <div className="flex items-center gap-0.5">
                 <button
@@ -1008,7 +1009,7 @@ export default function App() {
               onClick={() => setSwarmExpanded(false)}
               className="rounded-lg bg-panel px-3 py-1.5 text-[12px] text-secondary"
             >
-              Collapse
+              Close
             </button>
           </header>
           <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
@@ -1088,10 +1089,10 @@ export default function App() {
         </div>
       )}
 
-      <footer className="safe-bottom border-t border-line bg-app px-2 pt-2">
+      <footer className="safe-bottom bg-(--fill-0) px-2 pt-2">
         <div className="mx-auto max-w-2xl">
           <AIComposer
-            placeholder="Message Struct…"
+            placeholder="...."
             busy={busy}
             onSend={(text, detail) => {
               void (async () => {
@@ -1101,9 +1102,11 @@ export default function App() {
                 for (const item of detail.attachmentItems) {
                   pendingFilesRef.current.delete(item.path);
                 }
-                const attachments = files.length
-                  ? await Promise.all(files.map(toAttachment))
-                  : [];
+                let attachments: FileAttachment[] = [];
+                if (files.length > 0) {
+                  const { toAttachment } = await import("./attachments");
+                  attachments = await Promise.all(files.map(toAttachment));
+                }
                 void send(text, attachments);
               })();
             }}
@@ -1118,8 +1121,8 @@ export default function App() {
             ctrlEnterToSend={!uiSettings.enterToSend}
             className="w-full"
           />
-          <p className="pb-1 pt-1 text-center text-[9px] text-faint">
-            Tools run on this device with your permission · verify important info
+          <p className="pb-1 pt-1 mx-5 text-[9px] text-faint">
+            verify important info
           </p>
         </div>
       </footer>
@@ -1150,7 +1153,8 @@ export default function App() {
               }
             }}
           >
-            <ChatHistorySidebar
+            <Suspense fallback={null}>
+              <ChatHistorySidebar
               isOpen
               onToggleHistory={() => setHistoryOpen(false)}
               onClose={() => setHistoryOpen(false)}
@@ -1184,6 +1188,7 @@ export default function App() {
                 showToast('Workspace folders are available in the desktop app.');
               }}
             />
+            </Suspense>
           </div>
         </div>
       )}
@@ -1194,8 +1199,9 @@ export default function App() {
         request={pendingQuestion}
         onSubmit={answerQuestion}
       />
-      <SettingsPanel
-        open={settingsOpen}
+      <Suspense fallback={null}>
+        <SettingsPanel
+          open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         ui={uiSettings}
         onUiChange={updateUiSettings}
@@ -1221,7 +1227,8 @@ export default function App() {
           setSettings(loadSettings());
           setUiSettings(loadUiSettings());
         }}
-      />
+        />
+      </Suspense>
       {accountOpen && (
         <div className="fixed inset-0 z-40 flex flex-col bg-app">
           <header className="safe-top flex items-center justify-between border-b border-line px-4 pb-2">

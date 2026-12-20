@@ -208,8 +208,7 @@ select option {
   background: var(--app-panel);
 }
 
-/* Entrances copied from the desktop app: chat rows and panels. */
-@keyframes msg-in {
+/* Entrances copied from the desktop app: chat rows and panels. */@keyframes msg-in {
   from {
     opacity: 0;
     transform: translateY(5px);
@@ -257,4 +256,23 @@ select option {
   .sheet-up {
     animation: none;
   }
+}
+
+/* Performance mode: kill motion, blur and shadows on slower devices. */
+[data-performance="1"] *,
+[data-performance="1"] *::before,
+[data-performance="1"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+[data-performance="1"] .aic-glass-popover,
+[data-performance="1"] .glass-panel,
+[data-performance="1"] .panel-in,
+[data-performance="1"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
 }

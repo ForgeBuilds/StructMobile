@@ -578,6 +578,15 @@ export default function SettingsPanel({
                       onChange={(reduceMotion) => onUiChange({ reduceMotion })}
                     />
                   </Row>
+                  <Row
+                    title="Performance mode"
+                    description="Also drops blur and shadows. On by default on low-end devices."
+                  >
+                    <Toggle
+                      checked={!!ui.performanceMode}
+                      onChange={(performanceMode) => onUiChange({ performanceMode })}
+                    />
+                  </Row>
                 </Group>
               </>
             )}
