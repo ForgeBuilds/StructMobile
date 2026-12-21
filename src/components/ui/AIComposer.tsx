@@ -1153,7 +1153,31 @@ export default function AIComposer({
                     />
                     <span className="flex min-w-0 items-baseline gap-1.5">
                       <span className="min-w-0 truncate font-medium">{activeModel.name}</span>
-                      <span className="shrink-0 font-normal" style={{ color: "var(--aic-ink-2)" }}>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        title="Tap to change effort"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          const index = efforts.indexOf(activeEffort);
+                          const next = efforts[(index + 1) % efforts.length] ?? activeEffort;
+                          setEffortByModel((prev) => ({ ...prev, [activeKey]: next }));
+                          setGlobalEffort(next);
+                          onEffortChange?.(next);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const index = efforts.indexOf(activeEffort);
+                          const next = efforts[(index + 1) % efforts.length] ?? activeEffort;
+                          setEffortByModel((prev) => ({ ...prev, [activeKey]: next }));
+                          setGlobalEffort(next);
+                          onEffortChange?.(next);
+                        }}
+                        className="shrink-0 cursor-pointer rounded px-0.5 font-normal transition active:bg-white/10"
+                        style={{ color: "var(--aic-ink-2)" }}
+                      >
                         {activeEffort}
                       </span>
                     </span>

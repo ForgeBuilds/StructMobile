@@ -195,12 +195,21 @@ select option {
   background: transparent;
 }
 
-/* Mobile safe areas (notch / home indicator). */
+/* Status bar / notch: env() wins when the platform reports it; otherwise a
+   status-bar-sized fallback keeps the header clear on edge-to-edge Android. */
 .safe-top {
-  padding-top: max(env(safe-area-inset-top), 0.5rem);
+  padding-top: max(env(safe-area-inset-top), 1.5rem);
 }
 .safe-bottom {
-  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+  padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
+}
+@media (min-width: 768px) {
+  .safe-top {
+    padding-top: max(env(safe-area-inset-top), 0.5rem);
+  }
+  .safe-bottom {
+    padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+  }
 }
 
 /* Desktop sidebar surface used by the migrated chat history component. */

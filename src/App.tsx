@@ -43,13 +43,13 @@ import {
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
 // import appIcon from "./assets/images/icon.png";
 import ThinkingIndicator from "./components/ThinkingIndicator";
-import Aurora from "./components/Aurora";
 import Markdown from "./components/Markdown";
 import BrandMark from "./components/BrandMark";
 import { brandForAgent } from "./agentBrand";
 import AccountSection from "./components/AccountSection";
 import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile } from "./lib/auth";
-import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvider, pushCloudChats, pushCloudSettings } from "./lib/cloudSync";
+import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvider, pushCloudChats, pushCloudSettings, toDesktopProvider } from "./lib/cloudSync";
+import { fetchRemoteKey } from "./lib/byok";
 import { mergeCloudSessions } from "./chatSync";
 
 // const SUGGESTIONS = [
@@ -456,6 +456,21 @@ export default function App() {
   useEffect(() => {
     setAccountKeyMode(!!account);
   }, [account]);
+
+  // Restore the account-stored provider key into memory after a restart.
+  useEffect(() => {
+    if (!account) return;
+    let alive = true;
+    void fetchRemoteKey(toDesktopProvider(settings.providerId))
+      .then((key) => {
+        if (alive && key) setSettings((prev) => ({ ...prev, apiKey: key }));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when account/provider changes
+  }, [account, settings.providerId]);
 
   // Sign-in pulls the same user_settings row the desktop app uses; later local
   // edits are pushed back so both apps stay in sync.
@@ -979,24 +994,6 @@ export default function App() {
 
   return (
     <div className="relative isolate flex h-full flex-col overflow-hidden bg-app text-ink">
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-        <Aurora
-          colorStops={[uiSettings.accent, "#8b5cf6", "#22d3ee"]}
-          amplitude={1}
-          blend={0.55}
-          speed={0.5}
-          opacity={0.55}
-          lightMode={
-            uiSettings.themeMode === "light" ||
-            (uiSettings.themeMode === "system" &&
-              window.matchMedia("(prefers-color-scheme: light)").matches)
-          }
-          paused={uiSettings.performanceMode || uiSettings.reduceMotion}
-          className="h-full w-full"
-        />
-        {/* Scrim so chat text stays readable over the aurora. */}
-        <div className="absolute inset-0 bg-app/55" />
-      </div>
       {reminderToast && (
         <div className="pointer-events-none fixed inset-x-3 top-14 z-50 flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
           <IoAlarmOutline size={12} className="shrink-0" />
