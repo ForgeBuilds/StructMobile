@@ -78,3 +78,90 @@ pub fn memory_forget(app: AppHandle, id: String) -> Result<bool, String> {
     write_array(&app, MEMORY_KEY, &next)?;
     Ok(true)
 }
+
+const NOTES_KEY: &str = "struct-mobile.notes.v1";
+const REMINDERS_KEY: &str = "struct-mobile.reminders.v1";
+
+#[tauri::command]
+pub fn notes_list(app: AppHandle) -> Result<Vec<Value>, String> {
+    read_array(&app, NOTES_KEY)
+}
+
+#[tauri::command]
+pub fn notes_add(app: AppHandle, text: String) -> Result<Value, String> {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Err("A note needs some text.".into());
+    }
+    let mut notes = read_array(&app, NOTES_KEY)?;
+    let note = json!({
+        "id": format!("note_{}_{}", now_ms(), notes.len()),
+        "text": clean,
+        "at": now_ms(),
+    });
+    notes.insert(0, note.clone());
+    notes.truncate(500);
+    write_array(&app, NOTES_KEY, &notes)?;
+    Ok(note)
+}
+
+#[tauri::command]
+pub fn notes_clear(app: AppHandle) -> Result<(), String> {
+    write_array(&app, NOTES_KEY, &[])
+}
+
+#[tauri::command]
+pub fn reminders_list(app: AppHandle) -> Result<Vec<Value>, String> {
+    read_array(&app, REMINDERS_KEY)
+}
+
+#[tauri::command]
+pub fn reminders_add(app: AppHandle, text: String, minutes: f64) -> Result<Value, String> {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Err("A reminder needs some text.".into());
+    }
+    let delay = minutes.clamp(1.0, 60.0 * 24.0 * 30.0).round() as u64;
+    let mut reminders = read_array(&app, REMINDERS_KEY)?;
+    let reminder = json!({
+        "id": format!("rem_{}_{}", now_ms(), reminders.len()),
+        "text": clean,
+        "dueAt": (now_ms() as f64 + delay as f64 * 60_000.0) as u64,
+        "fired": false,
+    });
+    reminders.push(reminder.clone());
+    reminders.truncate(100);
+    write_array(&app, REMINDERS_KEY, &reminders)?;
+    Ok(reminder)
+}
+
+#[tauri::command]
+pub fn reminders_cancel(app: AppHandle, id: String) -> Result<bool, String> {
+    let reminders = read_array(&app, REMINDERS_KEY)?;
+    let before = reminders.len();
+    let next: Vec<Value> = reminders
+        .into_iter()
+        .filter(|reminder| reminder.get("id").and_then(Value::as_str) != Some(id.as_str()))
+        .collect();
+    if next.len() == before {
+        return Ok(false);
+    }
+    write_array(&app, REMINDERS_KEY, &next)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn reminders_mark_fired(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let reminders = read_array(&app, REMINDERS_KEY)?;
+    let next: Vec<Value> = reminders
+        .into_iter()
+        .map(|mut reminder| {
+            let id = reminder.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            if ids.contains(&id) {
+                reminder["fired"] = Value::Bool(true);
+            }
+            reminder
+        })
+        .collect();
+    write_array(&app, REMINDERS_KEY, &next)
+}

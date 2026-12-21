@@ -52,6 +52,8 @@ export interface ProviderSettings {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** Context requested from a local runtime (Ollama num_ctx / llama.cpp --ctx-size). */
+  localContextTokens?: number;
   /** Hide the key field and send no Authorization header (local servers). */
   keyOptional: boolean;
   systemPrompt: string;

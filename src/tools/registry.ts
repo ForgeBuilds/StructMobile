@@ -1,8 +1,8 @@
-import { addNote, loadNotes } from "../store";
+import { addNoteAsync, loadNotesAsync } from "../store";
 import type { ToolResult, ToolSpec } from "../types";
 import * as native from "./native";
 import { GITHUB_TOOL_SPECS, executeGitHubTool, isGitHubTool } from "../plugins";
-import { addReminder, cancelReminder, loadReminders } from "../reminders";
+import { addReminderAsync, cancelReminderAsync, loadRemindersAsync } from "../reminders";
 import { rustDeviceInfo } from "../rust";
 import { forgetFactAsync, loadFactsAsync, rememberFactAsync } from "../memory";
 import { createCalendarEvent, createDocument } from "../artifacts";
@@ -316,11 +316,11 @@ export async function executeTool(
       case "vibrate":
         return ok(native.vibrate(Number(args.durationMs ?? 60)));
       case "save_note": {
-        const note = addNote(String(args.text ?? "").trim());
+        const note = await addNoteAsync(String(args.text ?? "").trim());
         return ok(`Saved note ${note.id}.`);
       }
       case "list_notes": {
-        const notes = loadNotes();
+        const notes = await loadNotesAsync();
         if (notes.length === 0) return ok("No notes saved yet.");
         return ok(
           notes
@@ -358,13 +358,13 @@ export async function executeTool(
         return ok(await ctx.runSwarm(agents));
       }
       case "set_reminder": {
-        const reminder = addReminder(String(args.text ?? ""), Number(args.minutes ?? 0));
+        const reminder = await addReminderAsync(String(args.text ?? ""), Number(args.minutes ?? 0));
         return ok(
           `Reminder ${reminder.id} set for ${new Date(reminder.dueAt).toLocaleString()}: ${reminder.text}`,
         );
       }
       case "list_reminders": {
-        const pending = loadReminders().filter((reminder) => !reminder.fired);
+        const pending = (await loadRemindersAsync()).filter((reminder) => !reminder.fired);
         return ok(
           pending.length === 0
             ? "No pending reminders."
@@ -378,7 +378,7 @@ export async function executeTool(
       }
       case "cancel_reminder":
         return ok(
-          cancelReminder(String(args.id ?? ""))
+          await cancelReminderAsync(String(args.id ?? ""))
             ? "Reminder cancelled."
             : "No reminder with that id.",
         );

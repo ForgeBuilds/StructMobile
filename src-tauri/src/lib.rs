@@ -126,7 +126,14 @@ pub fn run() {
             tools::open_link,
             data::memory_list,
             data::memory_remember,
-            data::memory_forget
+            data::memory_forget,
+            data::notes_list,
+            data::notes_add,
+            data::notes_clear,
+            data::reminders_list,
+            data::reminders_add,
+            data::reminders_cancel,
+            data::reminders_mark_fired
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

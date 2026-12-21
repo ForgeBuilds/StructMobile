@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { DEFAULT_SETTINGS, PROVIDERS } from "./providers";
 import type { ChatSession, ProviderSettings } from "./types";
 import { contentToText } from "./messageText";
@@ -128,4 +129,35 @@ export function loadActiveSessionId(): string | null {
 
 export function saveActiveSessionId(id: string | null): void {
   persist(ACTIVE_SESSION_KEY, id ?? "");
+}
+
+/* ── Rust-backed variants (Tauri shell) ───────────────────────────────── */
+
+export async function loadNotesAsync(): Promise<Note[]> {
+  if (!isTauri()) return loadNotes();
+  try {
+    const notes = await invoke<Note[]>("notes_list");
+    if (Array.isArray(notes)) return notes;
+  } catch {
+    /* fall back to the cache */
+  }
+  return loadNotes();
+}
+
+export async function addNoteAsync(text: string): Promise<Note> {
+  if (!isTauri()) return addNote(text);
+  const note = await invoke<Note>("notes_add", { text });
+  addNote(note.text); // mirror into the cache
+  return note;
+}
+
+export async function clearNotesAsync(): Promise<void> {
+  if (isTauri()) {
+    try {
+      await invoke("notes_clear");
+    } catch {
+      /* cache still clears */
+    }
+  }
+  clearNotes();
 }

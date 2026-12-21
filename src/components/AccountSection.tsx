@@ -134,7 +134,7 @@ function Badge({ children, accent = false }: { children: ReactNode; accent?: boo
       className={`rounded-full px-2 py-0.5 text-[9.5px] uppercase tracking-[0.08em] ${
         accent
           ? "bg-(--accent-soft) text-(--accent)"
-          : "bg-(--fill-2) text-[var(--text-faint)]"
+          : "bg-transparent text-[var(--text-faint)]"
       }`}
     >
       {children}
@@ -160,7 +160,7 @@ function Avatar({
         alt=""
         onError={() => setFailed(true)}
         style={{ width: size, height: size }}
-        className="shrink-0 rounded-full border border-(--border) object-cover"
+        className="shrink-0 rounded-full  object-cover"
       />
     );
   }
@@ -168,7 +168,7 @@ function Avatar({
   return (
     <span
       style={{ width: size, height: size, fontSize: Math.round(size * 0.34) }}
-      className="flex shrink-0 items-center justify-center rounded-full border border-(--border) bg-(--fill-2) font-medium text-[var(--text-secondary)]"
+      className="flex shrink-0 rounded-full bg-(--fill-2) font-medium text-[var(--text-secondary)]"
     >
       {fallback}
     </span>
@@ -433,7 +433,7 @@ const AccountSection = memo(function AccountSection({
             {/* <Badge>{signInMethod(account.provider)}</Badge> */}
             {profile?.plan && <Badge>{planLabel(profile.plan)}</Badge>}
             {/* {profile?.byokEnabled && <Badge accent>BYOK</Badge>} */}
-            {since && <Badge>Member since {since}</Badge>}
+            {since && <Badge>{since}</Badge>}
           </div>
         </div>
       </div>

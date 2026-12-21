@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { notify } from "./tools/native";
 
 export interface Reminder {
@@ -46,7 +47,7 @@ export function cancelReminder(id: string): boolean {
 /** Fire everything that is due, notifying the device. Returns the fired ones. */
 export async function fireDueReminders(): Promise<Reminder[]> {
   const now = Date.now();
-  const all = loadReminders();
+  const all = await loadRemindersAsync();
   const due = all.filter((reminder) => !reminder.fired && reminder.dueAt <= now);
   if (due.length === 0) return [];
   for (const reminder of due) {
@@ -56,7 +57,45 @@ export async function fireDueReminders(): Promise<Reminder[]> {
       /* permission denied: still mark it so it does not loop forever */
     }
   }
-  const firedIds = new Set(due.map((reminder) => reminder.id));
-  save(all.map((reminder) => (firedIds.has(reminder.id) ? { ...reminder, fired: true } : reminder)));
+  const firedIds = due.map((reminder) => reminder.id);
+  if (isTauri()) {
+    try {
+      await invoke("reminders_mark_fired", { ids: firedIds });
+    } catch {
+      /* cache still records it */
+    }
+  }
+  const set = new Set(firedIds);
+  save(all.map((reminder) => (set.has(reminder.id) ? { ...reminder, fired: true } : reminder)));
   return due;
+}
+
+/* ── Rust-backed variants (Tauri shell) ───────────────────────────────── */
+
+export async function loadRemindersAsync(): Promise<Reminder[]> {
+  if (!isTauri()) return loadReminders();
+  try {
+    const rows = await invoke<Reminder[]>("reminders_list");
+    if (Array.isArray(rows)) {
+      localStorage.setItem(KEY, JSON.stringify(rows));
+      return rows;
+    }
+  } catch {
+    /* fall back to the cache */
+  }
+  return loadReminders();
+}
+
+export async function addReminderAsync(text: string, minutes: number): Promise<Reminder> {
+  if (!isTauri()) return addReminder(text, minutes);
+  const reminder = await invoke<Reminder>("reminders_add", { text, minutes });
+  addReminder(reminder.text, minutes); // mirror into the cache
+  return reminder;
+}
+
+export async function cancelReminderAsync(id: string): Promise<boolean> {
+  if (!isTauri()) return cancelReminder(id);
+  const removed = await invoke<boolean>("reminders_cancel", { id });
+  cancelReminder(id);
+  return removed;
 }

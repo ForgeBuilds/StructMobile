@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type Re
 import { runAgent, uid } from "./agent";
 import { hydrateFromRust, loadActiveSessionId, loadSessions, loadSettings, saveActiveSessionId, saveSessions, saveSettings, setAccountKeyMode, type MobileSession } from "./store";
 import { memoryBlockAsync } from "./memory";
-import { PROVIDERS, contextWindowFor, transcribeAudio } from "./providers";
+import { PROVIDERS, transcribeAudio } from "./providers";
+import { quickContextLimit, resolveContextLimit, type ContextLimitInfo } from "./contextLimits";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
 import ApprovalSheet from "./components/ApprovalSheet";
 import DropdownProfile from "./components/DropdownProfile";
 import ContextWindowVisualizer from "./components/ui/ContextWindowVisualizer";
+import { ResponseStream } from "./components/ui/ResponseStream";
+import LineSidebar from "./components/LineSidebar";
+import { StreamQueue } from "./streamQueue";
 import AskUserSheet, { type UserQuestion } from "./components/AskUserSheet";
 import AIComposer, { type ComposerModel } from "./components/ui/AIComposer";
 // Heavy panels load on demand (CanvasJS, account stack, history menus).
@@ -23,6 +27,7 @@ import { openExternal, tapHaptic } from "./tools/native";
 import ScrambledText from '../src/component/ScrambledText';
 
 import {
+  IoAdd,
   IoAlarmOutline,
   IoArrowDown,
   IoArrowUp,
@@ -169,10 +174,12 @@ function MessageRow({
   message,
   showActions = false,
   onFeedback,
+  streamQueue,
 }: {
   message: ChatMessage;
   showActions?: boolean;
   onFeedback: (id: string, value: "up" | "down") => void;
+  streamQueue?: StreamQueue;
 }) {
   if (message.role === "user") {
     return (
@@ -221,7 +228,11 @@ function MessageRow({
             {message.model || "agent"}
           </span>
         </div>
-        <Markdown content={message.content} />
+        {message.streaming && streamQueue ? (
+          <ResponseStream textStream={streamQueue} speed={100} />
+        ) : (
+          <Markdown content={message.content} />
+        )}
         {message.toolCalls && message.toolCalls.length > 0 && (
           <p className="mt-1 flex flex-wrap gap-1 text-[9.5px] text-faint">
             {message.toolCalls.map((call) => (
@@ -248,6 +259,7 @@ const MemoMessageRow = memo(MessageRow);
 function renderMessageGroups(
   messages: ChatMessage[],
   onFeedback: (id: string, value: "up" | "down") => void,
+  streamQueues: Map<string, StreamQueue>,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
   // Correlate tool results with the args the assistant asked for.
@@ -310,6 +322,7 @@ function renderMessageGroups(
           message={message}
           showActions={i === lastAssistantIndex}
           onFeedback={onFeedback}
+          streamQueue={streamQueues.get(message.id)}
         />,
       );
       i += 1;
@@ -333,6 +346,7 @@ export default function App() {
       "",
   );
   const [historyPageOpen, setHistoryPageOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState("");
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
   const messages = activeSession?.messages ?? EMPTY_MESSAGES;
@@ -401,6 +415,7 @@ export default function App() {
   };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(false);
+  const [contextInfo, setContextInfo] = useState<ContextLimitInfo | null>(null);
   const [uiSettings, setUiSettings] = useState<MobileUiSettings>(() => loadUiSettings());
   // Shared account (same Supabase project as the desktop app).
   const [account, setAccount] = useState<NeoUser | null>(null);
@@ -425,6 +440,9 @@ export default function App() {
    *  whole message list on every token. */
   const streamBufferRef = useRef("");
   const streamTimerRef = useRef<number | null>(null);
+  /** Per-message async queues consumed by the ResponseStream component. */
+  const streamQueuesRef = useRef<Map<string, StreamQueue>>(new Map());
+  const streamingIdRef = useRef<string | null>(null);
   /** Usage of the round being finalized, attached to its assistant message. */
   const lastUsageRef = useRef<{ input: number; output: number } | null>(null);
 
@@ -634,6 +652,23 @@ export default function App() {
     };
   }, []);
 
+  // Resolve the context limit when the modal opens: quick value first, then
+  // the provider's real model listing (same policy as the desktop app).
+  useEffect(() => {
+    if (!ctxOpen) return;
+    let alive = true;
+    setContextInfo(quickContextLimit(settings));
+    void resolveContextLimit(settings)
+      .then((info) => {
+        if (alive) setContextInfo(info);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch on connection fields only
+  }, [ctxOpen, settings.providerId, settings.model, settings.baseUrl, settings.apiKey, settings.localContextTokens]);
+
   const updateSettings = (patch: Partial<ProviderSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -693,6 +728,37 @@ export default function App() {
     });
   };
 
+  // Context-window breakdown for the dropdown modal.
+  const contextQuick = quickContextLimit(settings);  const contextMax = contextInfo?.limit ?? contextQuick.limit;
+  const contextSource = contextInfo?.source ?? contextQuick.source;
+  const contextSegments = (() => {
+    const estimate = (text: string) => Math.ceil((text?.length ?? 0) / 4);
+    const systemTokens = estimate(settings.systemPrompt);
+    const historyTokens = messages.reduce(
+      (sum, message) =>
+        sum +
+        estimate(message.content) +
+        (message.toolCalls ? estimate(JSON.stringify(message.toolCalls)) : 0) +
+        (message.attachments ? estimate(message.attachments.map((a) => a.name).join(" ")) : 0),
+      0,
+    );
+    const toolTokens = estimate(JSON.stringify(TOOL_SPECS));
+    return [
+      { id: "system", label: "System prompt", tokens: systemTokens, costPerMillion: 0, colorClass: "bg-sky-500" },
+      { id: "history", label: "Conversation", tokens: historyTokens, costPerMillion: 0, colorClass: "bg-emerald-500" },
+      { id: "tools", label: "Tools", tokens: toolTokens, costPerMillion: 0, colorClass: "bg-amber-500" },
+      { id: "free", label: "Available", tokens: Math.max(0, contextMax - systemTokens - historyTokens - toolTokens), costPerMillion: 0, colorClass: "bg-neutral-700" },
+    ];
+  })();
+
+  const filteredHistory = historyQuery.trim()
+    ? sessions.filter((session) =>
+        `${session.title} ${session.messages.map((m) => m.content).join(" ")}`
+          .toLowerCase()
+          .includes(historyQuery.trim().toLowerCase()),
+      )
+    : sessions;
+
   /** Reason a tool is blocked by the category matrix, or null. */
   const toolBlocked = useCallback(
     (call: ToolCall): string | null => {
@@ -748,14 +814,33 @@ export default function App() {
       const text = streamBufferRef.current;
       streamBufferRef.current = "";
       if (!text) return;
-      setMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last?.role === "assistant" && last.streaming) {
-          return [...prev.slice(0, -1), { ...last, content: last.content + text }];
-        }
-        return [...prev, { id: uid("asst"), role: "assistant", content: text, streaming: true }];
-      });
+      let id = streamingIdRef.current;
+      if (!id) {
+        id = uid("asst");
+        streamingIdRef.current = id;
+        streamQueuesRef.current.set(id, new StreamQueue());
+        streamQueuesRef.current.get(id)?.push(text);
+        setMessages((prev) => [
+          ...prev,
+          { id: id as string, role: "assistant", content: text, streaming: true },
+        ]);
+        return;
+      }
+      streamQueuesRef.current.get(id)?.push(text);
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.id === id ? { ...message, content: message.content + text } : message,
+        ),
+      );
     }, 40);
+  };
+
+  const finishStream = () => {
+    const id = streamingIdRef.current;
+    if (!id) return;
+    streamQueuesRef.current.get(id)?.close();
+    streamQueuesRef.current.delete(id);
+    streamingIdRef.current = null;
   };
 
   const clearStreamBuffer = () => {
@@ -807,6 +892,7 @@ export default function App() {
           onText: appendStreamingText,
           onAssistantMessage: (message) => {
             clearStreamBuffer();
+            finishStream();
             const usage = lastUsageRef.current ?? undefined;
             lastUsageRef.current = null;
             setMessages((prev) => {
@@ -908,6 +994,7 @@ export default function App() {
       );
     } finally {
       clearStreamBuffer();
+      finishStream();
       setMessages((prev) =>
         prev.map((message) => (message.streaming ? { ...message, streaming: false } : message)),
       );
@@ -994,7 +1081,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative isolate flex h-full flex-col overflow-hidden bg-app text-ink">
+    <div className="relative isolate flex h-full flex-col overflow-hidden bg-app text-ink my-4">
       {reminderToast && (
         <div className="pointer-events-none fixed inset-x-3 top-14 z-50 flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
           <IoAlarmOutline size={12} className="shrink-0" />
@@ -1010,7 +1097,7 @@ export default function App() {
         <BrandMark
           brand={brandForAgent(settings.providerId, settings.model)}
           name={settings.model || "Agent"}
-          size={21}
+          size={26}
         />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[10px] text-faint">
@@ -1024,6 +1111,7 @@ export default function App() {
           onOpenHistory={() => setHistoryPageOpen(true)}
           onOpenAccount={() => setAccountOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenContext={() => setCtxOpen(true)}
           trigger={
             <button
               type="button"
@@ -1101,7 +1189,7 @@ export default function App() {
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-2">
-            {renderMessageGroups(messages, setMessageFeedback)}
+            {renderMessageGroups(messages, setMessageFeedback, streamQueuesRef.current)}
             {busy && (
               <div className="px-1 text-[12px]">
                 <ThinkingIndicator words={["Thinking", "Planning", "Working"]} />
@@ -1322,7 +1410,7 @@ export default function App() {
 
       {historyPageOpen && (
         <div className="fixed inset-0 z-40 flex flex-col bg-app">
-          <header className="safe-top flex items-center gap-2 border-b border-line px-3 pb-2">
+          <header className="safe-top flex items-center gap-2  px-3 pb-2">
             <button
               type="button"
               onClick={() => setHistoryPageOpen(false)}
@@ -1332,56 +1420,114 @@ export default function App() {
               <IoChevronBack size={15} />
             </button>
             <div className="min-w-0 flex-1">
-              <h1 className="text-[15px] font-medium text-ink">Chat history</h1>
-              <p className="truncate text-[10.5px] text-faint">
+              <input
+                value={historyQuery}
+                onChange={(event) => setHistoryQuery(event.target.value)}
+                placeholder="Search chats"
+                aria-label="Search chats"
+                spellCheck={false}
+                className="h-8 w-full rounded-lg bg-panel px-2.5 text-[12px] text-ink outline-none placeholder:text-faint"
+              />
+              {/* <p className="truncate text-[10.5px] text-faint">
                 {sessions.length} conversation{sessions.length === 1 ? "" : "s"} · saved on this
                 device
-              </p>
+              </p> */}
             </div>
             <button
               type="button"
               onClick={newChat}
-              className="shrink-0 rounded-lg bg-accent px-2.5 py-1.5 text-[11.5px] font-medium text-on-accent"
+              className="shrink-0 rounded-lg  px-2.5 py-1.5 text-[11.5px] font-medium text-on-accent"
             >
-              New chat
+              <IoAdd size = {15}/>
             </button>
           </header>
           <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
-            <div className="mx-auto flex w-full max-w-2xl flex-col gap-1">
-              {sessions.map((session) => (
-                <div
-                  key={session.id}
-                  className={`flex items-center gap-1 rounded-xl px-1 ${
-                    session.id === activeSessionId ? "bg-active" : "hover:bg-panel"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
+            <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
+              {filteredHistory.length === 0 ? (
+                <p className="px-3 py-8 text-center text-[11.5px] text-muted">
+                  No chats match “{historyQuery.trim()}”.
+                </p>
+              ) : (
+                <LineSidebar
+                  key={activeSessionId}
+                  items={filteredHistory.map((session) => session.title || "Untitled chat")}
+                  defaultActive={Math.max(
+                    0,
+                    filteredHistory.findIndex((session) => session.id === activeSessionId),
+                  )}
+                  onItemClick={(index) => {
+                    const session = filteredHistory[index];
+                    if (session) {
                       selectSession(session.id);
                       setHistoryPageOpen(false);
-                    }}
-                    className="min-w-0 flex-1 px-2.5 py-2.5 text-left"
-                  >
-                    <p className="truncate text-[13px] text-ink">{session.title}</p>
-                    <p className="mt-0.5 text-[10px] text-faint">
-                      {session.messages.length} message
-                      {session.messages.length === 1 ? "" : "s"} ·{" "}
-                      {new Date(session.updatedAt).toLocaleString()}
+                    }
+                  }}
+                  accentColor="var(--app-accent)"
+                  textColor="var(--app-secondary)"
+                  markerColor="var(--app-faint)"
+                  fontSize={0.95}
+                  itemGap={12}
+                  markerLength={28}
+                  markerGap={8}
+                  maxShift={18}
+                  proximityRadius={80}
+                  className="w-full"
+                />
+              )}
+              {activeSession && (
+                <div className="flex items-center justify-between gap-2 rounded-xl  px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[12px] text-ink">{activeSession.title}</p>
+                    <p className="text-[10px] text-faint">
+                      {activeSession.messages.length} message
+                      {activeSession.messages.length === 1 ? "" : "s"} ·{" "}
+                      {new Date(activeSession.updatedAt).toLocaleString()}
                     </p>
-                  </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => deleteSession(session.id)}
-                    aria-label={`Delete ${session.title}`}
-                    title="Delete chat"
-                    className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-faint transition hover:bg-panel hover:text-danger"
+                    onClick={() => deleteSession(activeSession.id)}
+                    className="flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-danger transition hover:bg-panel"
                   >
-                    <IoTrashOutline size={14} />
+                    <IoTrashOutline size={13} />
+                    Delete
                   </button>
                 </div>
-              ))}
+              )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {ctxOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/55 sm:items-center sm:justify-center"
+          onClick={() => setCtxOpen(false)}
+        >
+          <div
+            className="safe-bottom max-h-[88vh] w-full overflow-y-auto rounded-t-3xl border-t border-line-strong bg-elevated p-3 sm:max-w-lg sm:rounded-3xl sm:border"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-1">
+              <p className="text-[12.5px] font-medium text-ink">Context window</p>
+              <button
+                type="button"
+                onClick={() => setCtxOpen(false)}
+                aria-label="Close context window"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-faint transition hover:bg-panel hover:text-ink"
+              >
+                <IoClose size={14} />
+              </button>
+            </div>
+            <ContextWindowVisualizer
+              modelName={`${settings.model} · ${formatTokens(contextMax)}${
+                contextSource === "estimate" ? " ≈" : ""
+              }`}
+              maxTokens={contextMax}
+              segments={contextSegments}
+              settings={{ provider: settings.providerId, model: settings.model }}
+              onModelChange={selectModel}
+            />
           </div>
         </div>
       )}

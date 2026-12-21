@@ -100,18 +100,6 @@ export const PROVIDER_OPTIONS = PROVIDERS.map((provider) => ({
   label: provider.label,
 }));
 
-/** Rough context window per model family (tokens). */
-export function contextWindowFor(model: string): number {
-  const id = model.toLowerCase();
-  if (/gemini/.test(id)) return 1_000_000;
-  if (/claude/.test(id)) return 200_000;
-  if (/gpt-4\.1|o[13]/.test(id)) return 200_000;
-  if (/gpt-4o|gpt-4-turbo|gpt-4/.test(id)) return 128_000;
-  if (/qwen/.test(id)) return 131_072;
-  if (/deepseek/.test(id)) return 64_000;
-  if (/llama|mistral|mixtral|command|sonar|nemotron/.test(id)) return 128_000;
-  return 128_000;
-}
 
 export const DEFAULT_SETTINGS: ProviderSettings = {
   providerId: "openai",

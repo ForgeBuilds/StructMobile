@@ -54,14 +54,17 @@ export default function BrandMark({ brand, /*name*/ size = 30 }: BrandMarkProps)
   // on the dark surface.
   const dark = luminance(icon.hex) < 0.16;
   const glyph = dark ? "var(--text-primary)" : `#${icon.hex}`;
-  const wash = dark ? "var(--fill-2)" : `#${icon.hex}1f`;
+  
+  //add  background : wash into the Primary span inside the return statement  
+  // : style = {{...titleStyle, background:wash}} if you wanna change the bg but for now its transparent
+  // const wash = dark ? "var(--fill-2)" : `#${icon.hex}1f`;
 
   return (
     <span
       aria-hidden
       title={icon.title}
-      className="grid shrink-0 place-items-center border border-(--border)"
-      style={{ ...tileStyle, background: wash }}
+      className="grid shrink-0 place-items-center "
+      style={{ ...tileStyle }}
     >
       <svg
         viewBox="0 0 24 24"
