@@ -2,9 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::Manager;
 
+mod llm;
+mod tools;
+mod data;
+
 /// Durable app state lives in Rust: JSON files under the app data directory.
 /// The React UI keeps its in-memory state and calls these commands.
-fn state_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn state_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -15,7 +19,7 @@ fn state_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Keep keys filesystem-safe regardless of what the renderer sends.
-fn state_file(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
+pub(crate) fn state_file(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
     let safe: String = key
         .chars()
         .map(|c| {
@@ -114,7 +118,15 @@ pub fn run() {
             load_state,
             save_state,
             delete_state,
-            device_info
+            device_info,
+            llm::stream_chat,
+            tools::clipboard_read,
+            tools::clipboard_write,
+            tools::notify,
+            tools::open_link,
+            data::memory_list,
+            data::memory_remember,
+            data::memory_forget
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

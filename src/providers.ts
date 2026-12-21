@@ -1,4 +1,6 @@
 import type { ChatMessage, ProviderSettings, ToolCall, ToolSpec } from "./types";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 /** OpenAI-compatible providers that work from a mobile webview. */
 export const PROVIDERS = [
@@ -67,11 +69,48 @@ export const PROVIDERS = [
   },
 ] as const;
 
-/** Lookup used by the history sidebar; unknown ids fall back to the id. */
+/** Lookup used by migrated UI; unknown ids fall back to the id. */
 export function providerById(id: string) {
   const found = PROVIDERS.find((provider) => provider.id === id);
-  if (found) return found;
-  return { id, label: id, baseUrl: "", model: "", keyOptional: false };
+  const base = found ?? { id, label: id, baseUrl: "", model: "", keyOptional: false };
+  // Desktop components read `defaultModel` / `defaultBaseUrl`.
+  return { ...base, defaultModel: base.model, defaultBaseUrl: base.baseUrl };
+}
+
+/** Desktop-compatible provider helpers used by migrated UI components. */
+export type ProviderSpec = {
+  id: string;
+  label: string;
+  defaultModel: string;
+  defaultBaseUrl: string;
+};
+
+export function getProviderSpec(settings: { provider: string }): ProviderSpec {
+  const provider = providerById(settings.provider);
+  return {
+    id: provider.id,
+    label: provider.label,
+    defaultModel: provider.model,
+    defaultBaseUrl: provider.baseUrl,
+  };
+}
+
+export const PROVIDER_OPTIONS = PROVIDERS.map((provider) => ({
+  id: provider.id,
+  label: provider.label,
+}));
+
+/** Rough context window per model family (tokens). */
+export function contextWindowFor(model: string): number {
+  const id = model.toLowerCase();
+  if (/gemini/.test(id)) return 1_000_000;
+  if (/claude/.test(id)) return 200_000;
+  if (/gpt-4\.1|o[13]/.test(id)) return 200_000;
+  if (/gpt-4o|gpt-4-turbo|gpt-4/.test(id)) return 128_000;
+  if (/qwen/.test(id)) return 131_072;
+  if (/deepseek/.test(id)) return 64_000;
+  if (/llama|mistral|mixtral|command|sonar|nemotron/.test(id)) return 128_000;
+  return 128_000;
 }
 
 export const DEFAULT_SETTINGS: ProviderSettings = {
@@ -200,6 +239,8 @@ export async function streamChat(opts: {
   signal: AbortSignal;
   onText: (delta: string) => void;
 }): Promise<StreamResult> {
+  // On a Tauri shell the HTTP + SSE work runs in Rust (src-tauri/src/llm.rs).
+  if (isTauri()) return streamChatNative(opts);
   const { settings } = opts;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (settings.apiKey.trim() && !settings.keyOptional) {
@@ -337,4 +378,53 @@ export async function transcribeAudio(blob: Blob, settings: ProviderSettings): P
   const text = data?.text?.trim();
   if (!text) throw new Error("The transcription was empty.");
   return text;
+}
+
+/** Same contract as the fetch path, but the request and SSE parsing run in Rust. */
+async function streamChatNative(opts: {
+  settings: ProviderSettings;
+  messages: ChatMessage[];
+  tools: ToolSpec[];
+  signal: AbortSignal;
+  onText: (delta: string) => void;
+}): Promise<StreamResult> {
+  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const unlisten = await listen<{ runId: string; text: string }>("llm:delta", (event) => {
+    if (event.payload.runId !== runId) return;
+    opts.onText(event.payload.text);
+  });
+  const aborted = new Promise<never>((_, reject) => {
+    const fail = () => reject(new DOMException("Aborted", "AbortError"));
+    if (opts.signal.aborted) fail();
+    else opts.signal.addEventListener("abort", fail, { once: true });
+  });
+  try {
+    const done = await Promise.race([
+      invoke<{
+        content: string;
+        toolCalls: ToolCall[];
+        usage?: { input: number; output: number };
+      }>("stream_chat", {
+        args: {
+          runId,
+          baseUrl: opts.settings.baseUrl,
+          model: opts.settings.model,
+          apiKey: opts.settings.apiKey,
+          keyOptional: opts.settings.keyOptional,
+          systemPrompt: opts.settings.systemPrompt,
+          temperature: opts.settings.temperature,
+          history: opts.messages,
+          tools: opts.tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+          })),
+        },
+      }),
+      aborted,
+    ]);
+    return { content: done.content, toolCalls: done.toolCalls ?? [], usage: done.usage };
+  } finally {
+    unlisten();
+  }
 }

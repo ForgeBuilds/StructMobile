@@ -82,6 +82,16 @@
   --color-on-accent: var(--app-on-accent);
   --color-danger: var(--app-danger);
   --color-success: var(--app-success);
+  /* shadcn/ui token aliases used by the ported dropdown primitives. */
+  --color-foreground: var(--app-ink);
+  --color-muted-foreground: var(--app-muted);
+  --color-popover: var(--app-elevated);
+  --color-popover-foreground: var(--app-ink);
+  --color-accent-foreground: var(--app-ink);
+  --color-destructive: var(--app-danger);
+  --color-border: var(--app-border);
+  --color-muted: var(--app-active);
+  --color-card: var(--app-panel);
 }
 
 /* Aliases used by the Struct composer UI copied from the desktop app. They

@@ -827,7 +827,7 @@ export default function AIComposer({
   /** Record with MediaRecorder (used whenever the host supplies `onTranscribe`). */
   const startRecording = async () => {
     if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      flashNotice("Microphone recording isn't supported in this build.");
+      flashNotice("error");
       return;
     }
     try {

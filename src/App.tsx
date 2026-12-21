@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type ReactNode } from "react";
 import { runAgent, uid } from "./agent";
 import { hydrateFromRust, loadActiveSessionId, loadSessions, loadSettings, saveActiveSessionId, saveSessions, saveSettings, setAccountKeyMode, type MobileSession } from "./store";
-import { memoryBlock } from "./memory";
-import { PROVIDERS, transcribeAudio } from "./providers";
+import { memoryBlockAsync } from "./memory";
+import { PROVIDERS, contextWindowFor, transcribeAudio } from "./providers";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
 import ApprovalSheet from "./components/ApprovalSheet";
+import DropdownProfile from "./components/DropdownProfile";
+import ContextWindowVisualizer from "./components/ui/ContextWindowVisualizer";
 import AskUserSheet, { type UserQuestion } from "./components/AskUserSheet";
 import AIComposer, { type ComposerModel } from "./components/ui/AIComposer";
 // Heavy panels load on demand (CanvasJS, account stack, history menus).
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
-const ChatHistorySidebar = lazy(() => import("./components/ChatHistorySidebar"));
 const AgenticActivity = lazy(() => import("./components/AgenticActivity"));
 import { applyUiSettings, loadUiSettings, saveUiSettings, type MobileUiSettings } from "./mobileSettings";
-import { mergeUsageEntries, recordUsage } from "./tokenUsage";
+import { formatTokens, mergeUsageEntries, recordUsage } from "./tokenUsage";
 import { fetchCloudUsage, pushCloudUsage } from "./lib/cloudUsage";
 import AgentRelay from "./components/AgentRelay";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
@@ -27,6 +28,7 @@ import {
   IoArrowUp,
   IoAttachOutline,
   IoCheckmark,
+  IoChevronBack,
   IoClose,
   IoCopyOutline,
   IoDocumentOutline,
@@ -34,10 +36,9 @@ import {
   IoExpandOutline,
   IoImageOutline,
   IoInformationCircleOutline,
-  IoMenu,
-  IoSettingsOutline,
   IoThumbsDownSharp,
   IoThumbsUpSharp,
+  IoTrashOutline,
   IoVideocamOutline,
 } from "react-icons/io5";
 import type { AgenticActivity as AgenticActivityType } from "./agenticLite";
@@ -51,7 +52,7 @@ import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile }
 import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvider, pushCloudChats, pushCloudSettings, toDesktopProvider } from "./lib/cloudSync";
 import { fetchRemoteKey } from "./lib/byok";
 import { mergeCloudSessions } from "./chatSync";
-
+import { BorderBeam } from 'border-beam';
 // const SUGGESTIONS = [
 //   {
 //     label: "What can you do?",
@@ -331,7 +332,7 @@ export default function App() {
       [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id ??
       "",
   );
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyPageOpen, setHistoryPageOpen] = useState(false);
   const activeSession =
     sessions.find((session) => session.id === activeSessionId) ?? sessions[0];
   const messages = activeSession?.messages ?? EMPTY_MESSAGES;
@@ -399,6 +400,7 @@ export default function App() {
     window.setTimeout(() => setToast(null), 4000);
   };
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ctxOpen, setCtxOpen] = useState(false);
   const [uiSettings, setUiSettings] = useState<MobileUiSettings>(() => loadUiSettings());
   // Shared account (same Supabase project as the desktop app).
   const [account, setAccount] = useState<NeoUser | null>(null);
@@ -419,7 +421,6 @@ export default function App() {
   /** Files picked in the composer, keyed by name until the message is sent. */
   const pendingFilesRef = useRef<Map<string, File>>(new Map());
   /** Start point of a horizontal swipe on the history drawer. */
-  const drawerTouchRef = useRef<{ x: number; y: number } | null>(null);
   /** Pending streamed text + timer so a fast SSE stream cannot re-render the
    *  whole message list on every token. */
   const streamBufferRef = useRef("");
@@ -798,7 +799,7 @@ export default function App() {
     try {
       await runAgent({
         // Include remembered facts without mutating the saved system prompt.
-        settings: { ...settings, systemPrompt: settings.systemPrompt + memoryBlock() },
+        settings: { ...settings, systemPrompt: settings.systemPrompt + (await memoryBlockAsync()) },
         history,
         tools: TOOL_SPECS,
         signal: controller.signal,
@@ -934,7 +935,7 @@ export default function App() {
     setSwarmAgents([]);
     setSwarmSelected("0");
     setSwarmExpanded(false);
-    setHistoryOpen(false);
+    setHistoryPageOpen(false);
     setError(null);
   };
 
@@ -973,7 +974,7 @@ export default function App() {
     setSwarmSelected("0");
     setSwarmExpanded(false);
     setActiveSessionId(id);
-    setHistoryOpen(false);
+    setHistoryPageOpen(false);
     setError(null);
   };
 
@@ -1006,64 +1007,49 @@ export default function App() {
         </div>
       )}
       <header className="safe-top flex items-center gap-2 px-4 pb-2">
-        <button
-          type="button"
-          onClick={() => setHistoryOpen((open) => !open)}
-          aria-label="Chat history"
-          title="Chat history"
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
-        >
-          <IoMenu/>
-        </button>
         <BrandMark
           brand={brandForAgent(settings.providerId, settings.model)}
           name={settings.model || "Agent"}
           size={21}
         />
-        {/* <img
-          src={appIcon}
-          alt="Struct"
-          className="h-5 w-5 shrink-0  object-contain"
-        /> */}
         <div className="min-w-0 flex-1">
-          {/* <p className="text-[13.5px] font-medium leading-4">Struct</p> */}
           <p className="truncate text-[10px] text-faint">
             {settings.model || "No model selected"}
           </p> 
         </div>
-        
-        <button
-          type="button"
-          onClick={() => setAccountOpen(true)}
-          aria-label="Account"
-          title="Account"
-          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-panel text-[11px] font-medium text-secondary transition hover:bg-active"
-        >
-          {account?.avatarUrl ? (
-            <img src={account.avatarUrl} alt="" className="h-full w-full object-cover" />
-          ) : account ? (
-            (account.name || account.email || "A").charAt(0).toUpperCase()
-          ) : (
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <circle cx="12" cy="8" r="3.6" stroke="currentColor" strokeWidth="1.6" />
-              <path
-                d="M4.5 20c.9-3.6 3.9-5.6 7.5-5.6s6.6 2 7.5 5.6"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </svg>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          aria-label="Settings"
-          title="Settings"
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-panel text-secondary transition hover:bg-active"
-        >
-         <IoSettingsOutline/>
-        </button>
+        <DropdownProfile
+          name={account?.name}
+          email={account?.email}
+          avatarUrl={account?.avatarUrl ?? undefined}
+          onOpenHistory={() => setHistoryPageOpen(true)}
+          onOpenAccount={() => setAccountOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          trigger={
+            <button
+              type="button"
+              aria-label="Account menu"
+              title="Account menu"
+              className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-panel text-[11px] font-medium text-secondary transition hover:bg-active"
+            >
+              {account?.avatarUrl ? (
+                <img src={account.avatarUrl} alt="" className="h-full w-full object-cover" />
+              ) : account ? (
+                (account.name || account.email || "A").charAt(0).toUpperCase()
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="8" r="3.6" stroke="currentColor" strokeWidth="1.6" />
+                  <path
+                    d="M4.5 20c.9-3.6 3.9-5.6 7.5-5.6s6.6 2 7.5 5.6"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+            </button>
+          }
+        />
+
       </header>
 
       <main className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
@@ -1292,7 +1278,9 @@ export default function App() {
       )}
 
       <footer className="safe-bottom bg-(--fill-0) px-2 pt-2">
+      
         <div className="mx-auto max-w-2xl">
+        <BorderBeam size = "line" className="overflow-visible!">
           <AIComposer
             key={activeSessionId}
             placeholder="...."
@@ -1324,74 +1312,76 @@ export default function App() {
             ctrlEnterToSend={!uiSettings.enterToSend}
             className={`w-full ${uiSettings.customComposerBackground ? "composer-custom" : ""}`}
           />
+          </BorderBeam>
           <p className="pb-1 pt-1 mx-5 text-[9px] text-faint">
             Ai can make mistakes. Verify important info
           </p>
         </div>
+        
       </footer>
 
-      {historyOpen && (
-        <div
-          className="fixed inset-0 z-30 flex bg-black/55"
-          onClick={() => setHistoryOpen(false)}
-        >
-          <div
-            className="relative flex h-full bg-panel"
-            onClick={(event) => event.stopPropagation()}
-            onTouchStart={(event) => {
-              const touch = event.touches[0];
-              drawerTouchRef.current = { x: touch.clientX, y: touch.clientY };
-            }}
-            onTouchEnd={(event) => {
-              const start = drawerTouchRef.current;
-              drawerTouchRef.current = null;
-              if (!start) return;
-              const touch = event.changedTouches[0];
-              const dx = touch.clientX - start.x;
-              const dy = touch.clientY - start.y;
-              // Swipe left to dismiss, but only for a clearly horizontal drag.
-              if (dx < -60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                tapHaptic(8);
-                setHistoryOpen(false);
-              }
-            }}
-          >
-            <Suspense fallback={null}>
-              <ChatHistorySidebar
-              isOpen
-              onToggleHistory={() => setHistoryOpen(false)}
-              onClose={() => setHistoryOpen(false)}
-              sessions={sessions}
-              activeSessionId={activeSessionId}
-              onSelectSession={selectSession}
-              onNewChat={newChat}
-              onDeleteSession={deleteSession}
-              onOpenSettings={() => {
-                setHistoryOpen(false);
-                setSettingsOpen(true);
-              }}
-              onOpenAiSettings={() => {
-                setHistoryOpen(false);
-                setSettingsOpen(true);
-              }}
-              onOpenPlugins={() => {
-                setHistoryOpen(false);
-                setSettingsOpen(true);
-              }}
-              onOpenAccount={() => {
-                setHistoryOpen(false);
-                setAccountOpen(true);
-              }}
-              onOpenInfoPanel={() => {
-                setHistoryOpen(false);
-                setSettingsOpen(true);
-              }}
-              onOpenWorkspace={() => {
-                setHistoryOpen(false);
-                showToast('Workspace folders are available in the desktop app.');
-              }}
-            />
-            </Suspense>
+      {historyPageOpen && (
+        <div className="fixed inset-0 z-40 flex flex-col bg-app">
+          <header className="safe-top flex items-center gap-2 border-b border-line px-3 pb-2">
+            <button
+              type="button"
+              onClick={() => setHistoryPageOpen(false)}
+              aria-label="Back to chat"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-panel text-secondary"
+            >
+              <IoChevronBack size={15} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[15px] font-medium text-ink">Chat history</h1>
+              <p className="truncate text-[10.5px] text-faint">
+                {sessions.length} conversation{sessions.length === 1 ? "" : "s"} · saved on this
+                device
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={newChat}
+              className="shrink-0 rounded-lg bg-accent px-2.5 py-1.5 text-[11.5px] font-medium text-on-accent"
+            >
+              New chat
+            </button>
+          </header>
+          <div className="scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            <div className="mx-auto flex w-full max-w-2xl flex-col gap-1">
+              {sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className={`flex items-center gap-1 rounded-xl px-1 ${
+                    session.id === activeSessionId ? "bg-active" : "hover:bg-panel"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectSession(session.id);
+                      setHistoryPageOpen(false);
+                    }}
+                    className="min-w-0 flex-1 px-2.5 py-2.5 text-left"
+                  >
+                    <p className="truncate text-[13px] text-ink">{session.title}</p>
+                    <p className="mt-0.5 text-[10px] text-faint">
+                      {session.messages.length} message
+                      {session.messages.length === 1 ? "" : "s"} ·{" "}
+                      {new Date(session.updatedAt).toLocaleString()}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSession(session.id)}
+                    aria-label={`Delete ${session.title}`}
+                    title="Delete chat"
+                    className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-faint transition hover:bg-panel hover:text-danger"
+                  >
+                    <IoTrashOutline size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

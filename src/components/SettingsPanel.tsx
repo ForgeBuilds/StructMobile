@@ -32,7 +32,7 @@ import { clearNotes, loadNotes, loadSessions } from "../store";
 import { connectGitHub, disconnectGitHub, githubAuth } from "../plugins";
 import { fetchRemoteKey, removeRemoteKey, saveRemoteKey } from "../lib/byok";
 import { toDesktopProvider } from "../lib/cloudSync";
-import { forgetFact, loadFacts } from "../memory";
+import { forgetFactAsync, loadFactsAsync, type MemoryFact } from "../memory";
 import {
   addConnector,
   beginAuth,
@@ -429,6 +429,7 @@ export default function SettingsPanel({
   const [keyState, setKeyState] = useState<"none" | "checking" | "stored">("none");
   const [keyMsg, setKeyMsg] = useState("");
   const [memoryVersion, setMemoryVersion] = useState(0);
+  const [facts, setFacts] = useState<MemoryFact[]>([]);
   const [connectorsVersion, setConnectorsVersion] = useState(0);
   const [connectorDraft, setConnectorDraft] = useState({
     name: "",
@@ -470,11 +471,20 @@ export default function SettingsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch only when the account/provider changes
   }, [account, settings.providerId]);
 
+  // Memory is Rust-backed on device, so load it asynchronously.
+  useEffect(() => {
+    let alive = true;
+    void loadFactsAsync().then((rows) => {
+      if (alive) setFacts(rows);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [memoryVersion]);
+
   if (!open) return null;
 
-  const facts = loadFacts();
   const connectors = loadConnectors();
-  void memoryVersion;
   void connectorsVersion;
 
   const addOAuthConnector = () => {
@@ -1630,8 +1640,9 @@ export default function SettingsPanel({
                     {facts.length > 0 && (
                       <QuietButton
                         onClick={() => {
-                          for (const fact of facts) forgetFact(fact.id);
-                          setMemoryVersion((value) => value + 1);
+                          void Promise.all(facts.map((fact) => forgetFactAsync(fact.id))).then(
+                            () => setMemoryVersion((value) => value + 1),
+                          );
                         }}
                       >
                         Clear
@@ -1642,8 +1653,9 @@ export default function SettingsPanel({
                     <Row key={fact.id} title={fact.text}>
                       <QuietButton
                         onClick={() => {
-                          forgetFact(fact.id);
-                          setMemoryVersion((value) => value + 1);
+                          void forgetFactAsync(fact.id).then(() =>
+                            setMemoryVersion((value) => value + 1),
+                          );
                         }}
                       >
                         Forget

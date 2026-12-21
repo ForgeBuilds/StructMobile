@@ -4,7 +4,7 @@ import * as native from "./native";
 import { GITHUB_TOOL_SPECS, executeGitHubTool, isGitHubTool } from "../plugins";
 import { addReminder, cancelReminder, loadReminders } from "../reminders";
 import { rustDeviceInfo } from "../rust";
-import { forgetFact, loadFacts, rememberFact } from "../memory";
+import { forgetFactAsync, loadFactsAsync, rememberFactAsync } from "../memory";
 import { createCalendarEvent, createDocument } from "../artifacts";
 import { connectorRequest } from "../connectors";
 import type { SwarmAgentSpec } from "../swarm";
@@ -390,12 +390,12 @@ export async function executeTool(
         return ok(await native.openExternal(url));
       }
       case "remember_fact": {
-        const fact = rememberFact(String(args.fact ?? ""));
+        const fact = await rememberFactAsync(String(args.fact ?? ""));
         return ok(`Remembered (${fact.id}): ${fact.text}`);
       }
       case "recall_facts": {
         const query = String(args.query ?? "").trim().toLowerCase();
-        const facts = loadFacts().filter(
+        const facts = (await loadFactsAsync()).filter(
           (fact) => !query || fact.text.toLowerCase().includes(query),
         );
         return ok(
@@ -406,7 +406,7 @@ export async function executeTool(
       }
       case "forget_fact":
         return ok(
-          forgetFact(String(args.id ?? ""))
+          await forgetFactAsync(String(args.id ?? ""))
             ? "Memory removed."
             : "No memory with that id.",
         );

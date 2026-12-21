@@ -2,6 +2,12 @@
 
 export type ProviderId = string;
 
+/** Minimal settings shape the migrated context visualizer needs. */
+export interface VisualizerSettings {
+  provider: ProviderId;
+  model: string;
+}
+
 export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface ToolCall {

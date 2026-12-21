@@ -252,8 +252,8 @@ export default function ChatHistorySidebar({
                 onMouseEnter={() => openMenu && setOpenMenu(menu.label)}
                 className={`rounded-[4px] px-1.5 py-[3px] text-[12px] transition-colors ${
                   openMenu === menu.label
-                    ? "bg-(--fill-1) text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:bg-(--fill-2) hover:text-[var(--text-primary)]"
+                    ? "bg-(--fill-3) text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:bg-(--fill-3) hover:text-[var(--text-primary)]"
                 }`}
               >
                 {menu.label}
@@ -271,7 +271,7 @@ export default function ChatHistorySidebar({
             )} */}
 
             {openMenuDef && (
-              <div className="panel-in absolute left-1.5 top-full z-50 mt-1 w-60 overflow-hidden rounded-[5px] bg-(--fill-1) p-[3px]">
+              <div className="panel-in absolute left-1.5 top-full z-50 mt-1 w-60 overflow-hidden rounded-[5px] bg-(--fill-3) p-[3px]">
                 {openMenuDef.items.map((item, i) => (
                   <button
                     key={i}
@@ -281,7 +281,7 @@ export default function ChatHistorySidebar({
                       item.action();
                       setOpenMenu(null);
                     }}
-                    className="flex w-full bg-(--fill-3) items-center justify-between rounded-[3px] px-2.5 py-[5px] text-left text-[12.5px] text-[var(--text-primary)] transition-colors hover:bg-(--fill-2) hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex w-full bg-(--fill-0) items-center justify-between rounded-[3px] px-2.5 py-[5px] text-left text-[12.5px] text-[var(--text-primary)] transition-colors hover:bg-(--fill-2) hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <span>{item.label}</span>
                     {item.shortcut && (

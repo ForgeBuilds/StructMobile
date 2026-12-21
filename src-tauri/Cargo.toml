@@ -1,10 +1,10 @@
 [package]
-name = "app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
+name = "StructMobile"
+version = "1.1.0"
+description = "Struct but for phones"
+authors = ["Madhusudhant207@gmail.com aka founder of Forge"]
+license = "MIT"
+repository = "https://github.com/ForgeBuilds/StructMobile"
 edition = "2024"
 rust-version = "1.92"
 
@@ -26,3 +26,5 @@ tauri-plugin-log = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
+futures-util = "0.3.34"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream", "rustls"] }

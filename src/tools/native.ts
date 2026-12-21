@@ -1,31 +1,23 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
-import {
-  isPermissionGranted,
-  requestPermission,
-  sendNotification,
-} from "@tauri-apps/plugin-notification";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
-/** Clipboard: Tauri plugin on device, web API in the browser preview. */
+/** Clipboard: Rust command on device, web API in the browser preview. */
 export async function copyToClipboard(text: string): Promise<string> {
-  if (isTauri()) await writeText(text);
+  if (isTauri()) await invoke("clipboard_write", { text });
   else await navigator.clipboard.writeText(text);
   return `Copied ${text.length} character${text.length === 1 ? "" : "s"} to the clipboard.`;
 }
 
 export async function readClipboard(): Promise<string> {
-  const text = isTauri() ? ((await readText()) ?? "") : await navigator.clipboard.readText();
+  const text = isTauri()
+    ? await invoke<string>("clipboard_read")
+    : await navigator.clipboard.readText();
   return text || "(clipboard is empty)";
 }
 
 /** Local notification with an explicit permission prompt. */
 export async function notify(title: string, body: string): Promise<string> {
   if (isTauri()) {
-    let granted = await isPermissionGranted();
-    if (!granted) granted = (await requestPermission()) === "granted";
-    if (!granted) throw new Error("Notification permission was denied.");
-    sendNotification({ title, body });
+    await invoke("notify", { title, body });
     return "Notification sent.";
   }
   if (!("Notification" in window)) throw new Error("Notifications are not supported here.");
@@ -42,7 +34,7 @@ export async function openExternal(url: string): Promise<string> {
   if (!/^(https?|mailto|tel|sms):/i.test(url)) {
     throw new Error("Only http(s), mailto, tel and sms links can be opened.");
   }
-  if (isTauri()) await openUrl(url);
+  if (isTauri()) await invoke("open_link", { url });
   else window.open(url, "_blank", "noopener,noreferrer");
   return `Opened ${url}`;
 }
