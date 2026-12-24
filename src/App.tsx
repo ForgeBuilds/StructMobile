@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type Re
 import { runAgent, uid } from "./agent";
 import { hydrateFromRust, loadActiveSessionId, loadSessions, loadSettings, saveActiveSessionId, saveSessions, saveSettings, setAccountKeyMode, type MobileSession } from "./store";
 import { memoryBlockAsync } from "./memory";
-import { PROVIDERS, transcribeAudio, streamChat } from "./providers";
+import { PROVIDERS, transcribeAudio } from "./providers";
 import { quickContextLimit, resolveContextLimit, type ContextLimitInfo } from "./contextLimits";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
@@ -456,9 +456,6 @@ export default function App() {
   const streamingIdRef = useRef<string | null>(null);
   /** Usage of the round being finalized, attached to its assistant message. */
   const lastUsageRef = useRef<{ input: number; output: number } | null>(null);
-  /** Cached summary of an already-compacted history span. */
-  const compactionRef = useRef<{ key: string; summary: string } | null>(null);
-
   useEffect(() => {
     // Instant follow: smooth scrolling on every streamed chunk janks on mobile.
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -922,76 +919,9 @@ export default function App() {
     return list;
   };
 
-  /** Summarize older turns when the history nears the context limit. The
-   *  session keeps every message; only the request history is compacted. */
-  const compactHistory = async (
-    history: ChatMessage[],
-    signal: AbortSignal,
-  ): Promise<{ history: ChatMessage[]; compacted: boolean }> => {
-    const max = quickContextLimit(settings).limit;
-    const estimate = (text: string) => Math.ceil((text?.length ?? 0) / 4);
-    const total = history.reduce(
-      (sum, message) =>
-        sum +
-        estimate(message.content) +
-        (message.toolCalls ? estimate(JSON.stringify(message.toolCalls)) : 0),
-      0,
-    );
-    const keep = 8;
-    if (total < max * 0.7 || history.length <= keep + 2) {
-      return { history, compacted: false };
-    }
-    const split = history.length - keep;
-    const older = history.slice(0, split);
-    const recent = history.slice(split);
-    const key = `${older.length}:${older[older.length - 1]?.id ?? ""}`;
-    let summary = compactionRef.current?.key === key ? compactionRef.current.summary : "";
-    if (!summary) {
-      try {
-        const transcript = older
-          .map((message) => `${message.role.toUpperCase()}: ${message.content.slice(0, 2000)}`)
-          .join("\n");
-        let text = "";
-        await streamChat({
-          settings: {
-            ...settings,
-            systemPrompt:
-              "You compress conversation history for another agent. Keep decisions, user constraints, file paths, tool outcomes, errors and open tasks. Be terse.",
-            temperature: 0.2,
-          },
-          messages: [
-            {
-              id: uid("compact"),
-              role: "user",
-              content: `Summarize this earlier conversation in at most 250 words:\n\n${transcript}`,
-            },
-          ],
-          tools: [],
-          signal,
-          onText: (delta) => {
-            text += delta;
-          },
-        });
-        summary = text.trim();
-        if (summary) compactionRef.current = { key, summary };
-      } catch {
-        return { history, compacted: false };
-      }
-    }
-    if (!summary) return { history, compacted: false };
-    return {
-      history: [
-        {
-          id: uid("compact"),
-          role: "user",
-          content: `[Earlier context, compacted]\n${summary}`,
-        },
-        ...recent,
-      ],
-      compacted: true,
-    };
-  };
-
+  // Token conservation/compaction now happens locally inside runAgent
+  // (historyCompaction.ts, ported from desktop) — no extra summarization
+  // request is spent before the turn starts.
   const send = async (textOverride?: string, attachments: FileAttachment[] = []) => {
     const text = (textOverride ?? "").trim();
     if ((!text && attachments.length === 0) || busy) return;
@@ -1023,12 +953,11 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const { history: modelHistory, compacted } = await compactHistory(history, controller.signal);
-      if (compacted) showToast("Compacted earlier context to save tokens.");
       await runAgent({
         // Include remembered facts without mutating the saved system prompt.
         settings: { ...settings, systemPrompt: settings.systemPrompt + (await memoryBlockAsync().catch(() => "")) },
-        history: modelHistory,
+        history,
+        contextLimit: quickContextLimit(settings).limit,
         tools: TOOL_SPECS,
         signal: controller.signal,
         fallbacks: buildFallbacks,

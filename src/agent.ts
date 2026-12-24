@@ -1,4 +1,5 @@
 import { streamChat } from "./providers";
+import { compactHistory, conserveAgentHistory } from "./historyCompaction";
 import type {
   ChatMessage,
   ProviderSettings,
@@ -11,38 +12,33 @@ export function uid(prefix = "msg"): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const KEEP_TOOL_OUTPUTS = 4;
-const TRIMMED_TOOL_CHARS = 600;
-const KEEP_IMAGES = 2;
+/**
+ * Tools whose results can't change within one turn (no clock, location or
+ * clipboard reads). Their results are cached per turn — like the desktop
+ * app — so a repeated identical call doesn't re-execute; any other tool
+ * running invalidates the cache.
+ */
+const READ_ONLY_TOOLS = new Set([
+  "device_info",
+  "list_notes",
+  "list_reminders",
+  "recall_facts",
+  "github_issues",
+  "github_repos",
+]);
 
-/** Shrink what gets resent every round: old tool output and old screenshots. */
-function conserveHistory(history: ChatMessage[]): void {
-  let toolsKept = 0;
-  let imagesKept = 0;
-  for (let index = history.length - 1; index >= 0; index -= 1) {
-    const message = history[index];
-    if (message.role === "tool") {
-      toolsKept += 1;
-      if (toolsKept > KEEP_TOOL_OUTPUTS && message.content.length > TRIMMED_TOOL_CHARS) {
-        history[index] = {
-          ...message,
-          content: `${message.content.slice(0, TRIMMED_TOOL_CHARS)}\n… (older tool output trimmed to save tokens)`,
-        };
-      }
-    }
-    if (message.attachments?.some((a) => a.kind === "image" || a.kind === "video")) {
-      imagesKept += 1;
-      if (imagesKept > KEEP_IMAGES) {
-        history[index] = {
-          ...message,
-          attachments: message.attachments.map((attachment) =>
-            attachment.kind === "image" || attachment.kind === "video"
-              ? { ...attachment, data: "" }
-              : attachment,
-          ),
-        };
-      }
-    }
+/**
+ * Desktop pipeline, run before every round (same order as Neo's App.tsx):
+ * conserveAgentHistory() shrinks the resend in place, then compactHistory()
+ * drops the oldest middle once the window fills — locally, no extra
+ * summarization request.
+ */
+function applyTokenOptimizations(history: ChatMessage[], contextLimit?: number): void {
+  const conserved = conserveAgentHistory(history);
+  if (conserved !== history) history.splice(0, history.length, ...conserved);
+  if (contextLimit && contextLimit > 0) {
+    const compaction = compactHistory(history, contextLimit);
+    if (compaction.compacted) history.splice(0, history.length, ...compaction.history);
   }
 }
 
@@ -74,6 +70,8 @@ export async function runAgent(opts: {
   signal: AbortSignal;
   callbacks: AgentCallbacks;
   maxRounds?: number;
+  /** Context window in tokens; enables local compaction between rounds. */
+  contextLimit?: number;
   /** Called only after a provider fails with no streamed text. */
   fallbacks?: () => Promise<ProviderSettings[]>;
 }): Promise<ChatMessage[]> {
@@ -85,6 +83,8 @@ export async function runAgent(opts: {
   const repeats = new Map<string, number>();
   /** tool name → failed executions this turn (any arguments). */
   const failures = new Map<string, number>();
+  /** name+args → cached result for read-only tools, this turn only. */
+  const readOnlyCache = new Map<string, ToolResult>();
 
   for (let round = 0; round < maxRounds; round += 1) {
     // Provider failover: try the active endpoint, then any configured
@@ -97,7 +97,7 @@ export async function runAgent(opts: {
       const candidate = candidates[index];
       let gotText = false;
       try {
-        conserveHistory(history);
+        applyTokenOptimizations(history, opts.contextLimit);
         const result = await streamChat({
           settings: candidate,
           messages: history,
@@ -164,6 +164,10 @@ export async function runAgent(opts: {
           ok: false,
           output: `${call.name} has already failed 3 times this turn. Stop calling it and explain what is blocking you.`,
         };
+      } else if (READ_ONLY_TOOLS.has(call.name) && readOnlyCache.has(signature)) {
+        // Same read-only call as an earlier round this turn: reuse the
+        // result instead of re-executing (and re-asking approval).
+        result = readOnlyCache.get(signature)!;
       } else {
         const approved = await callbacks.requestApproval(call);
         result = approved
@@ -175,6 +179,12 @@ export async function runAgent(opts: {
                 "The user denied this tool call. Do not retry it; explain and offer alternatives.",
             };
         roundResults.set(signature, result);
+        if (approved && READ_ONLY_TOOLS.has(call.name)) {
+          if (result.ok) readOnlyCache.set(signature, result);
+        } else if (approved) {
+          // A mutation invalidates every cached read-only result.
+          readOnlyCache.clear();
+        }
         if (!result.ok) failures.set(call.name, failedBefore + 1);
       }
       callbacks.onToolEnd(call, result);
