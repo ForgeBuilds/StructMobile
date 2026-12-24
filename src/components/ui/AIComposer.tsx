@@ -89,6 +89,8 @@ export interface AIComposerProps {
   ctrlEnterToSend?: boolean;
   /** Max textarea height in px before it starts scrolling. */
   maxInputHeight?: number;
+  /** Preferred microphone device id ("" = system default). */
+  inputDeviceId?: string;
   onSend?: (text: string, detail: ComposerSendDetail) => void;
   onStop?: () => void;
   /** `kind` is "files" or "folder". Return the chosen paths to attach them. */
@@ -298,6 +300,7 @@ export default function AIComposer({
   onStop,
   ctrlEnterToSend = false,
   maxInputHeight = MAX_INPUT_HEIGHT,
+  inputDeviceId = "",
   onAttach,
   onDictate,
   onTranscribe,
@@ -387,6 +390,8 @@ export default function AIComposer({
   const speechBaseRef = useRef("");
   const speechFinalRef = useRef("");
   const recorderRef = useRef<MediaRecorder | null>(null);
+  /** Label of the microphone that produced the current recording. */
+  const micLabelRef = useRef("");
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const stopTimerRef = useRef<number | null>(null);
@@ -832,8 +837,14 @@ export default function AIComposer({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          ...(inputDeviceId ? { deviceId: { exact: inputDeviceId } } : {}),
+        },
       });
+      micLabelRef.current = stream.getAudioTracks()[0]?.label ?? "";
       streamRef.current = stream;
       const mimeType = pickRecorderMime();
       const recorder = mimeType

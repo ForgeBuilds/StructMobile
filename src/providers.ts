@@ -239,21 +239,38 @@ export async function streamChat(opts: {
     headers["X-Title"] = "Struct Mobile";
   }
 
-  const response = await fetch(chatCompletionsUrl(settings.baseUrl), {
-    method: "POST",
-    headers,
-    signal: opts.signal,
-    body: JSON.stringify({
-      model: settings.model,
-      messages: toApiMessages(opts.messages, settings.systemPrompt),
-      stream: true,
-      stream_options: { include_usage: true },
-      temperature: settings.temperature,
-      ...(opts.tools.length > 0
-        ? { tools: toApiTools(opts.tools), tool_choice: "auto" }
-        : {}),
-    }),
+  const requestBody = JSON.stringify({
+    model: settings.model,
+    messages: toApiMessages(opts.messages, settings.systemPrompt),
+    stream: true,
+    stream_options: { include_usage: true },
+    temperature: settings.temperature,
+    ...(opts.tools.length > 0
+      ? { tools: toApiTools(opts.tools), tool_choice: "auto" }
+      : {}),
   });
+  const request = () =>
+    fetch(chatCompletionsUrl(settings.baseUrl), {
+      method: "POST",
+      headers,
+      signal: opts.signal,
+      body: requestBody,
+    });
+  let response = await request();
+  // Same policy as the Rust path: back off on rate limits / server errors.
+  for (
+    let attempt = 0;
+    attempt < 2 && (response.status === 429 || response.status >= 500);
+    attempt += 1
+  ) {
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const waitSeconds = Math.min(
+      20,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 2 * (attempt + 1),
+    );
+    await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+    response = await request();
+  }
 
   if (!response.ok || !response.body) {
     const detail = await response.text().catch(() => "");

@@ -4,6 +4,8 @@
  * service's API with the stored token.
  */
 
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 export interface ConnectorConfig {
   id: string;
   name: string;
@@ -55,12 +57,14 @@ export function addConnector(
     redirectUri: config.redirectUri?.trim() || "http://127.0.0.1:43821/callback",
   };
   save([...loadConnectors(), connector]);
+  if (isTauri()) void invoke("connectors_save", { connector }).catch(() => undefined);
   return connector;
 }
 
 export function removeConnector(id: string): void {
   save(loadConnectors().filter((connector) => connector.id !== id));
   localStorage.removeItem(verifierKey(id));
+  if (isTauri()) void invoke("connectors_remove", { id }).catch(() => undefined);
 }
 
 function base64Url(bytes: Uint8Array): string {
@@ -111,6 +115,26 @@ export async function completeAuth(id: string, pasted: string): Promise<void> {
   if (!connector) throw new Error("Connector not found.");
   const code = extractCode(pasted);
   if (!code) throw new Error("Paste the redirect URL (or the code) first.");
+  if (isTauri()) {
+    // Token exchange runs in Rust (src-tauri/src/connectors.rs).
+    const result = await invoke<{
+      accessToken: string;
+      refreshToken?: string | null;
+      expiresAt?: number | null;
+    }>("connector_exchange", {
+      id,
+      code,
+      verifier: localStorage.getItem(verifierKey(id)) ?? "",
+    });
+    const tokens: ConnectorTokens = {
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken ?? undefined,
+      expiresAt: result.expiresAt ?? undefined,
+    };
+    save(loadConnectors().map((entry) => (entry.id === id ? { ...entry, tokens } : entry)));
+    localStorage.removeItem(verifierKey(id));
+    return;
+  }
   const response = await fetch(connector.tokenUrl, {
     method: "POST",
     headers: {
@@ -194,6 +218,14 @@ export async function connectorRequest(
   if (!connector.tokens?.accessToken) throw new Error(`Connector "${connector.name}" is not connected.`);
   if (connector.tokens.expiresAt && connector.tokens.expiresAt < Date.now()) {
     throw new Error(`Connector "${connector.name}" expired. Reconnect it in Settings → Plugins.`);
+  }
+  if (isTauri()) {
+    return invoke<string>("connector_http", {
+      id: connector.id,
+      path,
+      method: options.method ?? null,
+      body: options.body ?? null,
+    });
   }
   const base = connector.baseUrl.replace(/\/+$/, "");
   const url = /^https?:\/\//i.test(path)

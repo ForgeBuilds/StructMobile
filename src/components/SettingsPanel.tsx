@@ -26,10 +26,10 @@ import type { MobileUiSettings } from "../mobileSettings";
 import { ACCENT_SWATCHES } from "../mobileSettings";
 import { LANGUAGE_OPTIONS, languageCoverage, setActiveLanguage, useTranslation } from "../i18n";
 import { TOOL_SPECS } from "../tools/registry";
-import { formatTokens, getUsage, last7Days, resetUsage, todayUsage } from "../tokenUsage";
+import { formatTokens, getUsage, hydrateUsageFromRust, last7Days, resetUsage, todayUsage } from "../tokenUsage";
 import { deleteAllCloudData } from "../lib/cloudSync";
 import { clearNotes, loadNotes, loadSessions } from "../store";
-import { connectGitHub, disconnectGitHub, githubAuth } from "../plugins";
+import { connectGitHub, disconnectGitHub, githubAuth, hydrateGitHubAuth } from "../plugins";
 import { fetchRemoteKey, removeRemoteKey, saveRemoteKey } from "../lib/byok";
 import { toDesktopProvider } from "../lib/cloudSync";
 import { forgetFactAsync, loadFactsAsync, type MemoryFact } from "../memory";
@@ -424,6 +424,11 @@ export default function SettingsPanel({
   const [githubNotice, setGithubNotice] = useState("");
   const [testBusy, setTestBusy] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [micTest, setMicTest] = useState<{ busy: boolean; message: string }>({
+    busy: false,
+    message: "",
+  });
   const [keyDraft, setKeyDraft] = useState("");
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyState, setKeyState] = useState<"none" | "checking" | "stored">("none");
@@ -482,7 +487,99 @@ export default function SettingsPanel({
     };
   }, [memoryVersion]);
 
+  // GitHub auth lives in Rust; adopt it once on mount.
+  useEffect(() => {
+    let alive = true;
+    void hydrateGitHubAuth().then((login) => {
+      if (alive) setGithubLogin(login);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Microphone list for Settings → Chat (labels need mic permission once).
+  useEffect(() => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    let alive = true;
+    const refresh = () => {
+      void navigator.mediaDevices.enumerateDevices().then((devices) => {
+        if (alive) setAudioInputs(devices.filter((device) => device.kind === "audioinput"));
+      });
+    };
+    refresh();
+    navigator.mediaDevices.addEventListener?.("devicechange", refresh);
+    return () => {
+      alive = false;
+      navigator.mediaDevices.removeEventListener?.("devicechange", refresh);
+    };
+  }, []);
+
+  // Dashboard: hydrate the Rust-owned usage store and refresh live.
+  useEffect(() => {
+    if (section !== "dashboard") return;
+    let alive = true;
+    void hydrateUsageFromRust().then(() => {
+      if (alive) setUsageTick((value) => value + 1);
+    });
+    const timer = window.setInterval(() => setUsageTick((value) => value + 1), 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [section]);
+
   if (!open) return null;
+
+  /** Record 3s from the selected mic and report its peak level. */
+  const testMicrophone = async () => {
+    setMicTest({ busy: true, message: "Recording 3 seconds…" });
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: ui.inputDeviceId ? { deviceId: { exact: ui.inputDeviceId } } : true,
+      });
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      let peak = 0;
+      const started = performance.now();
+      await new Promise<void>((resolve) => {
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (const value of data) {
+            const normalized = (value - 128) / 128;
+            sum += normalized * normalized;
+          }
+          peak = Math.max(peak, Math.sqrt(sum / data.length));
+          if (performance.now() - started > 3000) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await context.close();
+      setMicTest({
+        busy: false,
+        message:
+          peak > 0.02
+            ? `Peak level ${peak.toFixed(3)} – the mic is picking you up.`
+            : peak > 0.004
+              ? `Peak level ${peak.toFixed(3)} – quiet; try another mic or raise the input volume.`
+              : `Peak level ${peak.toFixed(3)} – almost silent; this device isn't capturing your voice.`,
+      });
+    } catch (error) {
+      setMicTest({
+        busy: false,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop());
+    }
+  };
 
   const connectors = loadConnectors();
   void connectorsVersion;
@@ -1143,6 +1240,33 @@ export default function SettingsPanel({
                       onChange={(composerMaxHeight) => onUiChange({ composerMaxHeight })}
                     />
                   </Row>
+                  <Row
+                    title="Microphone"
+                    description="Used for dictation and continuous voice. Pick your real mic if the system default is a monitor."
+                  >
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={ui.inputDeviceId}
+                        onChange={(event) => onUiChange({ inputDeviceId: event.target.value })}
+                        className="ui-select w-48"
+                      >
+                        <option value="">System default</option>
+                        {audioInputs.map((device, index) => (
+                          <option key={device.deviceId || index} value={device.deviceId}>
+                            {device.label || `Microphone ${index + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                      <QuietButton onClick={() => void testMicrophone()}>
+                        {micTest.busy ? "Testing…" : "Test"}
+                      </QuietButton>
+                    </div>
+                  </Row>
+                  {micTest.message && (
+                    <p className="px-3 pb-3 text-[10.5px] leading-4 text-muted">
+                      {micTest.message}
+                    </p>
+                  )}
                 </Group>
               </>
             )}

@@ -223,31 +223,67 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
         body["tool_choice"] = json!("auto");
     }
 
-    let client = reqwest::Client::new();
-    let mut request = client.post(&url).json(&body);
-    if !args.key_optional && !args.api_key.trim().is_empty() {
-        request = request.bearer_auth(args.api_key.trim());
-    }
-    let response = request.send().await.map_err(|error| error.to_string())?;
-    let status = response.status();
-    if !status.is_success() {
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    // Rate-limited BYOK users should not lose the turn: retry 429/5xx with
+    // Retry-After (capped) before surfacing the provider error.
+    let mut attempt: u32 = 0;
+    let response = loop {
+        let mut request = client.post(&url).json(&body);
+        if !args.key_optional && !args.api_key.trim().is_empty() {
+            request = request.bearer_auth(args.api_key.trim());
+        }
+        let response = request.send().await.map_err(|error| error.to_string())?;
+        let status = response.status();
+        if status.is_success() {
+            break response;
+        }
+        let retryable = status.as_u16() == 429 || status.is_server_error();
+        if retryable && attempt < 2 {
+            let wait = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(2 * (u64::from(attempt) + 1))
+                .min(20);
+            attempt += 1;
+            let _ = app.emit(
+                "llm:retry",
+                serde_json::json!({
+                    "runId": args.run_id,
+                    "status": status.as_u16(),
+                    "waitMs": wait * 1000,
+                    "attempt": attempt,
+                }),
+            );
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            continue;
+        }
         let detail = response.text().await.unwrap_or_default();
         return Err(format!(
-            "API error ({}): {}",
+            "API error ({}): {} {}",
             status.as_u16(),
-            detail.chars().take(500).collect::<String>()
+            detail.chars().take(500).collect::<String>(),
+            if retryable { "(the provider kept rate-limiting; try again or switch providers)" } else { "" }
         ));
-    }
+    };
 
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
+    let mut raw = String::new();
+    let mut saw_sse = false;
     let mut content = String::new();
     let mut pending: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
     let mut usage: Option<UsagePayload> = None;
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|error| error.to_string())?;
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
+        let text = String::from_utf8_lossy(&bytes);
+        raw.push_str(&text);
+        buffer.push_str(&text);
         while let Some(index) = buffer.find('\n') {
             let line = buffer[..index].trim().to_string();
             buffer.drain(..=index);
@@ -261,6 +297,7 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
             let Ok(parsed) = serde_json::from_str::<Value>(data) else {
                 continue; // partial or provider-specific line
             };
+            saw_sse = true;
             if let Some(raw) = parsed.get("usage").filter(|value| !value.is_null()) {
                 usage = Some(UsagePayload {
                     input: raw.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
@@ -299,6 +336,49 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
                         entry.2.push_str(fragment);
                     }
                 }
+            }
+        }
+    }
+
+    // Some OpenAI-compatible servers ignore stream:true and answer with one
+    // plain JSON completion. Parse that instead of returning an empty reply.
+    if !saw_sse && content.is_empty() && pending.is_empty() {
+        if let Ok(parsed) = serde_json::from_str::<Value>(raw.trim()) {
+            if let Some(text) = parsed
+                .pointer("/choices/0/message/content")
+                .and_then(Value::as_str)
+            {
+                content.push_str(text);
+            }
+            if let Some(calls) = parsed
+                .pointer("/choices/0/message/tool_calls")
+                .and_then(Value::as_array)
+            {
+                for (index, call) in calls.iter().enumerate() {
+                    let id = call.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let name = call
+                        .pointer("/function/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let arguments = call
+                        .pointer("/function/arguments")
+                        .map(|value| match value {
+                            Value::String(text) => text.clone(),
+                            other => other.to_string(),
+                        })
+                        .unwrap_or_default();
+                    pending.insert(index, (id, name, arguments));
+                }
+            }
+            if let Some(raw_usage) = parsed.get("usage").filter(|value| !value.is_null()) {
+                usage = Some(UsagePayload {
+                    input: raw_usage.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
+                    output: raw_usage
+                        .get("completion_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                });
             }
         }
     }

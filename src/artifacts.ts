@@ -1,3 +1,5 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 /** Create shareable files from chat (calendar invites, documents). */
 
 function download(name: string, mime: string, content: string): void {
@@ -13,8 +15,12 @@ function download(name: string, mime: string, content: string): void {
 export async function shareFile(name: string, mime: string, content: string): Promise<string> {
   const file = new File([content], name, { type: mime });
   if (typeof navigator.share === "function" && navigator.canShare?.({ files: [file] })) {
-    await navigator.share({ files: [file], title: name });
-    return `Shared ${name}.`;
+    try {
+      await navigator.share({ files: [file], title: name });
+      return `Shared ${name}.`;
+    } catch {
+      // Cancelled or unsupported: fall through to a download.
+    }
   }
   download(name, mime, content);
   return `Saved ${name} to downloads.`;
@@ -41,6 +47,13 @@ export async function createCalendarEvent(args: {
   location?: string;
   description?: string;
 }): Promise<string> {
+  if (isTauri()) {
+    const artifact = await invoke<{ name: string; mime: string; content: string }>(
+      "build_calendar_event",
+      { args },
+    );
+    return shareFile(artifact.name, artifact.mime, artifact.content);
+  }
   const start = new Date(args.start);
   if (Number.isNaN(start.getTime())) {
     throw new Error("start must be an ISO date/time, e.g. 2026-12-24T18:00:00");
@@ -71,6 +84,13 @@ export async function createDocument(args: {
   content: string;
   format?: "md" | "html";
 }): Promise<string> {
+  if (isTauri()) {
+    const artifact = await invoke<{ name: string; mime: string; content: string }>(
+      "build_document",
+      { title: args.title, content: args.content, format: args.format ?? null },
+    );
+    return shareFile(artifact.name, artifact.mime, artifact.content);
+  }
   const format = args.format === "html" ? "html" : "md";
   const safeTitle = (args.title || "struct-document").replace(/[^\w.-]+/g, "-").slice(0, 60);
   const body =

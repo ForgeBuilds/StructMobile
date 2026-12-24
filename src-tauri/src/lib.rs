@@ -1,10 +1,14 @@
 use std::fs;
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod llm;
 mod tools;
 mod data;
+mod connectors;
+mod github;
+mod chatsync;
+mod artifacts;
 
 /// Durable app state lives in Rust: JSON files under the app data directory.
 /// The React UI keeps its in-memory state and calls these commands.
@@ -133,7 +137,23 @@ pub fn run() {
             data::reminders_list,
             data::reminders_add,
             data::reminders_cancel,
-            data::reminders_mark_fired
+            data::reminders_mark_fired,
+            connectors::connectors_list,
+            connectors::connectors_save,
+            connectors::connectors_remove,
+            connectors::connector_exchange,
+            connectors::connector_http,
+            data::usage_get,
+            data::usage_record,
+            data::usage_merge,
+            data::usage_reset,
+            github::github_auth,
+            github::github_connect,
+            github::github_disconnect,
+            github::github_tool,
+            chatsync::merge_cloud_chats,
+            artifacts::build_calendar_event,
+            artifacts::build_document
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -143,6 +163,16 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            // Rust owns reminder scheduling while the app runs.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                if let Ok(fired) = crate::data::fire_due_reminders(&handle) {
+                    if !fired.is_empty() {
+                        let _ = handle.emit("reminder:fired", fired);
+                    }
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

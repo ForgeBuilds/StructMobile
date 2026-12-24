@@ -1,3 +1,5 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 /** Token usage recorded from provider responses (synced per account entry). */
 
 export interface UsageEntry {
@@ -18,6 +20,10 @@ interface UsageStore {
 
 const KEY = "struct-mobile.usage.v1";
 const MAX_RECENT = 500;
+
+function mirror(command: string, args: Record<string, unknown>): void {
+  if (isTauri()) void invoke(command, args).catch(() => undefined);
+}
 
 const newId = () => `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -70,6 +76,7 @@ export function recordUsage(usage: {
   store.requests += 1;
   store.recent = [entry, ...store.recent].slice(0, MAX_RECENT);
   write(store);
+  mirror("usage_record", { entry });
   return entry;
 }
 
@@ -88,6 +95,7 @@ export function mergeUsageEntries(entries: UsageEntry[]): void {
     .sort((a, b) => b.at - a.at)
     .slice(0, MAX_RECENT);
   write(store);
+  mirror("usage_merge", { entries: fresh });
 }
 
 export function getUsage(): UsageStore {
@@ -107,6 +115,20 @@ export function todayUsage(): { input: number; output: number; requests: number 
 
 export function resetUsage(): void {
   localStorage.removeItem(KEY);
+  mirror("usage_reset", {});
+}
+
+/** Pull the Rust-owned usage store into the localStorage cache. */
+export async function hydrateUsageFromRust(): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    const store = await invoke<UsageStore>("usage_get");
+    if (store && Array.isArray(store.recent)) {
+      localStorage.setItem(KEY, JSON.stringify(store));
+    }
+  } catch {
+    /* keep the cache */
+  }
 }
 
 /** Input/output per local day for the last 7 days (oldest first). */

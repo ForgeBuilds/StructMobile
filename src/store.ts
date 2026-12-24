@@ -111,11 +111,27 @@ export function loadSessions(): MobileSession[] {
         : [],
     }));
   } catch {
+    // Keep the unreadable payload instead of losing it on the next save.
+    try {
+      const raw = localStorage.getItem(SESSIONS_KEY);
+      if (raw) localStorage.setItem(`${SESSIONS_KEY}.corrupt.${Date.now()}`, raw);
+    } catch {
+      /* storage unavailable */
+    }
     return [];
   }
 }
 
 export function saveSessions(sessions: MobileSession[]): void {
+  // A bug that empties state must never wipe the user's history.
+  if (sessions.length === 0) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SESSIONS_KEY) ?? "[]");
+      if (Array.isArray(parsed) && parsed.length > 0) return;
+    } catch {
+      /* unreadable existing data: the load path already backed it up */
+    }
+  }
   persist(SESSIONS_KEY, JSON.stringify(sessions));
 }
 

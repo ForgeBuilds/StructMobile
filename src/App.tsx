@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type Re
 import { runAgent, uid } from "./agent";
 import { hydrateFromRust, loadActiveSessionId, loadSessions, loadSettings, saveActiveSessionId, saveSessions, saveSettings, setAccountKeyMode, type MobileSession } from "./store";
 import { memoryBlockAsync } from "./memory";
-import { PROVIDERS, transcribeAudio } from "./providers";
+import { PROVIDERS, transcribeAudio, streamChat } from "./providers";
 import { quickContextLimit, resolveContextLimit, type ContextLimitInfo } from "./contextLimits";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
@@ -23,6 +23,8 @@ import { fetchCloudUsage, pushCloudUsage } from "./lib/cloudUsage";
 import AgentRelay from "./components/AgentRelay";
 import { runSwarm, type SwarmAgentStatus } from "./swarm";
 import { fireDueReminders } from "./reminders";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { openExternal, tapHaptic } from "./tools/native";
 import ScrambledText from '../src/component/ScrambledText';
 
@@ -56,7 +58,7 @@ import AccountSection from "./components/AccountSection";
 import { getCurrentUser, getProfile, onAuthChanged, type NeoUser, type Profile } from "./lib/auth";
 import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvider, pushCloudChats, pushCloudSettings, toDesktopProvider } from "./lib/cloudSync";
 import { fetchRemoteKey } from "./lib/byok";
-import { mergeCloudSessions } from "./chatSync";
+import { mergeCloudSessionsAsync } from "./chatSync";
 import { BorderBeam } from 'border-beam';
 // const SUGGESTIONS = [
 //   {
@@ -368,6 +370,15 @@ export default function App() {
     );
   };
   const [busy, setBusy] = useState(false);
+  const [busySeconds, setBusySeconds] = useState(0);
+  useEffect(() => {
+    if (!busy) {
+      setBusySeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => setBusySeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
   const setMessageFeedback = (id: string, value: "up" | "down") => {
     tapHaptic(8);
     const target = messages.find((message) => message.id === id);
@@ -445,6 +456,8 @@ export default function App() {
   const streamingIdRef = useRef<string | null>(null);
   /** Usage of the round being finalized, attached to its assistant message. */
   const lastUsageRef = useRef<{ input: number; output: number } | null>(null);
+  /** Cached summary of an already-compacted history span. */
+  const compactionRef = useRef<{ key: string; summary: string } | null>(null);
 
   useEffect(() => {
     // Instant follow: smooth scrolling on every streamed chunk janks on mobile.
@@ -530,7 +543,7 @@ export default function App() {
         }, 0);
       } else {
         // Newer local settings (or no cloud row yet) win.
-        void pushCloudSettings(settingsRef.current);
+        void pushCloudSettings(settingsRef.current).catch(() => undefined);
       }
       cloudSyncedRef.current = true;
     })();
@@ -542,7 +555,7 @@ export default function App() {
   useEffect(() => {
     if (!account || !cloudSyncedRef.current || applyingCloudRef.current) return;
     const timer = window.setTimeout(() => {
-      void pushCloudSettings(settings);
+      void pushCloudSettings(settings).catch(() => undefined);
     }, 800);
     return () => window.clearTimeout(timer);
   }, [settings, account]);
@@ -558,7 +571,9 @@ export default function App() {
       const rows = await fetchCloudChats().catch(() => []);
       if (!alive) return;
       if (rows.length > 0) {
-        setSessions((prev) => mergeCloudSessions(prev, rows));
+        const merged = await mergeCloudSessionsAsync(sessionsRef.current, rows);
+        if (!alive) return;
+        setSessions(merged);
         for (const row of rows) {
           pushedChatsRef.current.set(row.id, Date.parse(row.updated_at) || 0);
         }
@@ -578,10 +593,12 @@ export default function App() {
     if (changed.length === 0) return;
     const timer = window.setTimeout(() => {
       const pending = changed.map((session) => ({ id: session.id, at: session.updatedAt }));
-      void pushCloudChats(changed).then((ok) => {
-        if (!ok) return; // retry on the next change
-        for (const entry of pending) pushedChatsRef.current.set(entry.id, entry.at);
-      });
+      void pushCloudChats(changed)
+        .then((ok) => {
+          if (!ok) return; // retry on the next change
+          for (const entry of pending) pushedChatsRef.current.set(entry.id, entry.at);
+        })
+        .catch(() => undefined);
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [sessions, account]);
@@ -634,21 +651,33 @@ export default function App() {
     setActiveSessionId(newest?.id ?? "");
   }, [sessions, activeSessionId]);
 
-  // Fire due reminders while the app is open.
+  // Reminders fire in Rust while the app runs; the browser preview keeps the JS timer.
   useEffect(() => {
     let alive = true;
-    const tick = () => {
-      void fireDueReminders().then((fired) => {
-        if (!alive || fired.length === 0) return;
-        setReminderToast(fired.map((reminder) => reminder.text).join(" · "));
-        window.setTimeout(() => setReminderToast(null), 8000);
-      });
+    let unlisten: (() => void) | undefined;
+    let timer: number | undefined;
+    const show = (texts: string[]) => {
+      if (!alive || texts.length === 0) return;
+      setReminderToast(texts.join(" · "));
+      window.setTimeout(() => setReminderToast(null), 8000);
     };
-    tick();
-    const timer = window.setInterval(tick, 15_000);
+    if (isTauri()) {
+      void listen<string[]>("reminder:fired", (event) => show(event.payload)).then(
+        (off) => {
+          unlisten = off;
+        },
+      );
+    } else {
+      const tick = () => {
+        void fireDueReminders().then((fired) => show(fired.map((reminder) => reminder.text)));
+      };
+      tick();
+      timer = window.setInterval(tick, 15_000);
+    }
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      unlisten?.();
+      if (timer) window.clearInterval(timer);
     };
   }, []);
 
@@ -851,6 +880,118 @@ export default function App() {
     streamBufferRef.current = "";
   };
 
+  /** Alternatives tried only when the active provider fails before text. */
+  const buildFallbacks = async (): Promise<ProviderSettings[]> => {
+    const list: ProviderSettings[] = [];
+    if (account) {
+      for (const preset of PROVIDERS) {
+        if (preset.id === settings.providerId || !preset.baseUrl || !preset.model) continue;
+        const key = await fetchRemoteKey(toDesktopProvider(preset.id)).catch(() => null);
+        if (key) {
+          list.push({
+            ...settings,
+            providerId: preset.id,
+            baseUrl: preset.baseUrl,
+            model: preset.model,
+            apiKey: key,
+            keyOptional: preset.keyOptional,
+          });
+        }
+      }
+    }
+    // A local model is the free last resort.
+    try {
+      const response = await fetch("http://127.0.0.1:11434/api/tags");
+      if (response.ok) {
+        const data = (await response.json()) as { models?: Array<{ name?: string }> };
+        const model = data.models?.[0]?.name;
+        if (model) {
+          list.push({
+            ...settings,
+            providerId: "ollama",
+            baseUrl: "http://127.0.0.1:11434/v1",
+            model,
+            apiKey: "",
+            keyOptional: true,
+          });
+        }
+      }
+    } catch {
+      /* no local runtime */
+    }
+    return list;
+  };
+
+  /** Summarize older turns when the history nears the context limit. The
+   *  session keeps every message; only the request history is compacted. */
+  const compactHistory = async (
+    history: ChatMessage[],
+    signal: AbortSignal,
+  ): Promise<{ history: ChatMessage[]; compacted: boolean }> => {
+    const max = quickContextLimit(settings).limit;
+    const estimate = (text: string) => Math.ceil((text?.length ?? 0) / 4);
+    const total = history.reduce(
+      (sum, message) =>
+        sum +
+        estimate(message.content) +
+        (message.toolCalls ? estimate(JSON.stringify(message.toolCalls)) : 0),
+      0,
+    );
+    const keep = 8;
+    if (total < max * 0.7 || history.length <= keep + 2) {
+      return { history, compacted: false };
+    }
+    const split = history.length - keep;
+    const older = history.slice(0, split);
+    const recent = history.slice(split);
+    const key = `${older.length}:${older[older.length - 1]?.id ?? ""}`;
+    let summary = compactionRef.current?.key === key ? compactionRef.current.summary : "";
+    if (!summary) {
+      try {
+        const transcript = older
+          .map((message) => `${message.role.toUpperCase()}: ${message.content.slice(0, 2000)}`)
+          .join("\n");
+        let text = "";
+        await streamChat({
+          settings: {
+            ...settings,
+            systemPrompt:
+              "You compress conversation history for another agent. Keep decisions, user constraints, file paths, tool outcomes, errors and open tasks. Be terse.",
+            temperature: 0.2,
+          },
+          messages: [
+            {
+              id: uid("compact"),
+              role: "user",
+              content: `Summarize this earlier conversation in at most 250 words:\n\n${transcript}`,
+            },
+          ],
+          tools: [],
+          signal,
+          onText: (delta) => {
+            text += delta;
+          },
+        });
+        summary = text.trim();
+        if (summary) compactionRef.current = { key, summary };
+      } catch {
+        return { history, compacted: false };
+      }
+    }
+    if (!summary) return { history, compacted: false };
+    return {
+      history: [
+        {
+          id: uid("compact"),
+          role: "user",
+          content: `[Earlier context, compacted]\n${summary}`,
+        },
+        ...recent,
+      ],
+      compacted: true,
+    };
+  };
+
   const send = async (textOverride?: string, attachments: FileAttachment[] = []) => {
     const text = (textOverride ?? "").trim();
     if ((!text && attachments.length === 0) || busy) return;
@@ -882,12 +1023,15 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
+      const { history: modelHistory, compacted } = await compactHistory(history, controller.signal);
+      if (compacted) showToast("Compacted earlier context to save tokens.");
       await runAgent({
         // Include remembered facts without mutating the saved system prompt.
-        settings: { ...settings, systemPrompt: settings.systemPrompt + (await memoryBlockAsync()) },
-        history,
+        settings: { ...settings, systemPrompt: settings.systemPrompt + (await memoryBlockAsync().catch(() => "")) },
+        history: modelHistory,
         tools: TOOL_SPECS,
         signal: controller.signal,
+        fallbacks: buildFallbacks,
         callbacks: {
           onText: appendStreamingText,
           onAssistantMessage: (message) => {
@@ -965,8 +1109,10 @@ export default function App() {
           onUsage: (usage) => {
             lastUsageRef.current = usage;
             const entry = recordUsage({ ...usage, model: settings.model });
-            if (entry) void pushCloudUsage([entry]);
+            if (entry) void pushCloudUsage([entry]).catch(() => undefined);
           },
+          onFallback: (next) =>
+            showToast(`Switched to ${next.providerId} after a provider error.`),
           executeTool: (call) => {
             const blocked = toolBlocked(call);
             if (blocked) return Promise.resolve({ ok: false, output: blocked });
@@ -1070,7 +1216,7 @@ export default function App() {
       showToast("Stop the current run first.");
       return;
     }
-    if (account) void deleteCloudChat(id);
+    if (account) void deleteCloudChat(id).catch(() => undefined);
     const remaining = sessions.filter((session) => session.id !== id);
     const next =
       remaining.length > 0
@@ -1191,8 +1337,9 @@ export default function App() {
           <div className="mx-auto flex max-w-2xl flex-col gap-2">
             {renderMessageGroups(messages, setMessageFeedback, streamQueuesRef.current)}
             {busy && (
-              <div className="px-1 text-[12px]">
+              <div className="flex items-center gap-2 px-1 text-[12px]">
                 <ThinkingIndicator words={["Thinking", "Planning", "Working"]} />
+                <span className="text-[10px] tabular-nums text-faint">{busySeconds}s</span>
               </div>
             )}
             {error && (
@@ -1397,6 +1544,7 @@ export default function App() {
             onModelChange={selectModel}
             defaultEffort="Medium"
             maxInputHeight={uiSettings.composerMaxHeight}
+            inputDeviceId={uiSettings.inputDeviceId}
             ctrlEnterToSend={!uiSettings.enterToSend}
             className={`w-full ${uiSettings.customComposerBackground ? "composer-custom" : ""}`}
           />
@@ -1556,7 +1704,7 @@ export default function App() {
             return;
           }
           if (account) {
-            for (const session of sessions) void deleteCloudChat(session.id);
+            for (const session of sessions) void deleteCloudChat(session.id).catch(() => undefined);
             pushedChatsRef.current.clear();
           }
           const session: MobileSession = {

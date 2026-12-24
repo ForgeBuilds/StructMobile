@@ -1,4 +1,5 @@
 import type { ToolResult, ToolSpec } from "./types";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /**
  * Connected-service plugins for the mobile agent. GitHub is fully portable
@@ -45,6 +46,11 @@ async function github(path: string, init: RequestInit = {}): Promise<unknown> {
 export async function connectGitHub(token: string): Promise<string> {
   const trimmed = token.trim();
   if (!trimmed) throw new Error("Paste a GitHub token first.");
+  if (isTauri()) {
+    const login = await invoke<string>("github_connect", { token: trimmed });
+    localStorage.setItem(GITHUB_KEY, JSON.stringify({ token: trimmed, login }));
+    return login;
+  }
   const response = await fetch("https://api.github.com/user", {
     headers: {
       Accept: "application/vnd.github+json",
@@ -64,6 +70,22 @@ export async function connectGitHub(token: string): Promise<string> {
 
 export function disconnectGitHub(): void {
   localStorage.removeItem(GITHUB_KEY);
+  if (isTauri()) void invoke("github_disconnect").catch(() => undefined);
+}
+
+/** Load the Rust-stored GitHub auth into the local cache. */
+export async function hydrateGitHubAuth(): Promise<string | null> {
+  if (!isTauri()) return githubAuth()?.login ?? null;
+  try {
+    const auth = await invoke<GitHubAuth | null>("github_auth");
+    if (auth && auth.token) {
+      localStorage.setItem(GITHUB_KEY, JSON.stringify(auth));
+      return auth.login ?? null;
+    }
+  } catch {
+    /* fall back to the cache */
+  }
+  return githubAuth()?.login ?? null;
 }
 
 export const GITHUB_TOOL_SPECS: ToolSpec[] = [
@@ -111,6 +133,10 @@ export async function executeGitHubTool(
   args: Record<string, unknown>,
 ): Promise<ToolResult> {
   try {
+    if (isTauri()) {
+      const output = await invoke<string>("github_tool", { name, args });
+      return { ok: true, output };
+    }
     if (name === "github_repos") {
       const repos = (await github("/user/repos?per_page=10&sort=updated")) as Array<{
         full_name?: string;

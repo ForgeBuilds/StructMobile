@@ -16,6 +16,8 @@ export interface MobileUiSettings {
   chatFontSize: number;
   chatLineHeight: number;
   enterToSend: boolean;
+  /** Preferred microphone device id ("" = system default). */
+  inputDeviceId: string;
   composerMaxHeight: number;
   toolPermissions: Record<ToolCategory, boolean>;
 }
@@ -31,6 +33,7 @@ export const DEFAULT_UI_SETTINGS: MobileUiSettings = {
   chatFontSize: 13,
   chatLineHeight: 1.45,
   enterToSend: true,
+  inputDeviceId: "",
   composerMaxHeight: 132,
   toolPermissions: {
     device: true,
@@ -96,6 +99,7 @@ export function loadUiSettings(): MobileUiSettings {
       merged.performanceMode =
         (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4;
     }
+    if (typeof merged.inputDeviceId !== "string") merged.inputDeviceId = "";
     if (!["system", "rounded", "serif", "mono"].includes(merged.uiFont)) {
       merged.uiFont = DEFAULT_UI_SETTINGS.uiFont;
     }

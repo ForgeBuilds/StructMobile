@@ -74,6 +74,19 @@ async function videoFrame(file: File): Promise<string | null> {
 export async function toAttachment(file: File): Promise<FileAttachment> {
   const mime = file.type || "";
   const name = file.name;
+  // Inline media is base64 (1.33x in memory): cap it so a huge video cannot
+  // freeze the webview.
+  const MAX_INLINE = 8 * 1024 * 1024;
+  if (file.size > MAX_INLINE && (mime.startsWith("image/") || mime.startsWith("video/"))) {
+    return {
+      name,
+      mime,
+      size: file.size,
+      kind: "other",
+      data: "",
+      note: "Too large to inline (8 MB limit).",
+    };
+  }
   try {
     if (mime.startsWith("image/")) {
       return { name, mime, size: file.size, kind: "image", data: await readDataUrl(file) };

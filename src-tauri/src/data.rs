@@ -14,7 +14,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn read_array(app: &AppHandle, key: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn read_array(app: &AppHandle, key: &str) -> Result<Vec<Value>, String> {
     let path = crate::state_file(app, key)?;
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(serde_json::from_str::<Value>(&text)
@@ -26,7 +26,7 @@ fn read_array(app: &AppHandle, key: &str) -> Result<Vec<Value>, String> {
     }
 }
 
-fn write_array(app: &AppHandle, key: &str, items: &[Value]) -> Result<(), String> {
+pub(crate) fn write_array(app: &AppHandle, key: &str, items: &[Value]) -> Result<(), String> {
     let path = crate::state_file(app, key)?;
     let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_string(items).map_err(|error| error.to_string())?;
@@ -164,4 +164,146 @@ pub fn reminders_mark_fired(app: AppHandle, ids: Vec<String>) -> Result<(), Stri
         })
         .collect();
     write_array(&app, REMINDERS_KEY, &next)
+}
+
+const USAGE_KEY: &str = "struct-mobile.usage.v1";
+const MAX_USAGE_RECENT: usize = 500;
+
+fn read_usage(app: &AppHandle) -> Result<Value, String> {
+    let path = crate::state_file(app, USAGE_KEY)?;
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| {
+            json!({ "input": 0, "output": 0, "requests": 0, "recent": [] })
+        })),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(json!({ "input": 0, "output": 0, "requests": 0, "recent": [] }))
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn write_usage(app: &AppHandle, store: &Value) -> Result<(), String> {
+    let path = crate::state_file(app, USAGE_KEY)?;
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string(store).map_err(|error| error.to_string())?;
+    std::fs::write(&tmp, text).map_err(|error| error.to_string())?;
+    std::fs::rename(tmp, path).map_err(|error| error.to_string())
+}
+
+fn as_u64(value: Option<&Value>) -> u64 {
+    value.and_then(Value::as_u64).unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn usage_get(app: AppHandle) -> Result<Value, String> {
+    read_usage(&app)
+}
+
+#[tauri::command]
+pub fn usage_record(app: AppHandle, entry: Value) -> Result<Value, String> {
+    let mut store = read_usage(&app)?;
+    let input = as_u64(entry.get("input"));
+    let output = as_u64(entry.get("output"));
+    store["input"] = json!(as_u64(store.get("input")) + input);
+    store["output"] = json!(as_u64(store.get("output")) + output);
+    store["requests"] = json!(as_u64(store.get("requests")) + 1);
+    let mut recent = store
+        .get("recent")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    recent.insert(0, entry);
+    recent.truncate(MAX_USAGE_RECENT);
+    store["recent"] = Value::Array(recent);
+    write_usage(&app, &store)?;
+    Ok(store)
+}
+
+#[tauri::command]
+pub fn usage_merge(app: AppHandle, entries: Vec<Value>) -> Result<Value, String> {
+    let mut store = read_usage(&app)?;
+    let recent = store
+        .get("recent")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let known: std::collections::HashSet<String> = recent
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let fresh: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|id| !known.contains(id))
+                .unwrap_or(false)
+        })
+        .collect();
+    if fresh.is_empty() {
+        return Ok(store);
+    }
+    store["input"] = json!(as_u64(store.get("input")) + fresh.iter().map(|e| as_u64(e.get("input"))).sum::<u64>());
+    store["output"] = json!(as_u64(store.get("output")) + fresh.iter().map(|e| as_u64(e.get("output"))).sum::<u64>());
+    store["requests"] = json!(as_u64(store.get("requests")) + fresh.len() as u64);
+    let mut merged: Vec<Value> = fresh.into_iter().chain(recent).collect();
+    merged.sort_by_key(|entry| std::cmp::Reverse(as_u64(entry.get("at"))));
+    merged.truncate(MAX_USAGE_RECENT);
+    store["recent"] = Value::Array(merged);
+    write_usage(&app, &store)?;
+    Ok(store)
+}
+
+#[tauri::command]
+pub fn usage_reset(app: AppHandle) -> Result<(), String> {
+    let path = crate::state_file(&app, USAGE_KEY)?;
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Notify every reminder that is due and mark it fired. Called by the Rust
+/// scheduler thread in lib.rs, so reminders no longer depend on the webview.
+pub fn fire_due_reminders(app: &AppHandle) -> Result<Vec<String>, String> {
+    use tauri_plugin_notification::NotificationExt;
+
+    let now = now_ms();
+    let reminders = read_array(app, REMINDERS_KEY)?;
+    let mut fired: Vec<String> = Vec::new();
+    let mut changed = false;
+    let next: Vec<Value> = reminders
+        .into_iter()
+        .map(|mut reminder| {
+            let due = reminder
+                .get("dueAt")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX)
+                <= now;
+            let already = reminder.get("fired").and_then(Value::as_bool).unwrap_or(false);
+            if due && !already {
+                let text = reminder
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Reminder")
+                    .to_string();
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("Struct reminder")
+                    .body(&text)
+                    .show();
+                reminder["fired"] = Value::Bool(true);
+                fired.push(text);
+                changed = true;
+            }
+            reminder
+        })
+        .collect();
+    if changed {
+        write_array(app, REMINDERS_KEY, &next)?;
+    }
+    Ok(fired)
 }

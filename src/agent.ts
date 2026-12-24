@@ -11,6 +11,41 @@ export function uid(prefix = "msg"): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+const KEEP_TOOL_OUTPUTS = 4;
+const TRIMMED_TOOL_CHARS = 600;
+const KEEP_IMAGES = 2;
+
+/** Shrink what gets resent every round: old tool output and old screenshots. */
+function conserveHistory(history: ChatMessage[]): void {
+  let toolsKept = 0;
+  let imagesKept = 0;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index];
+    if (message.role === "tool") {
+      toolsKept += 1;
+      if (toolsKept > KEEP_TOOL_OUTPUTS && message.content.length > TRIMMED_TOOL_CHARS) {
+        history[index] = {
+          ...message,
+          content: `${message.content.slice(0, TRIMMED_TOOL_CHARS)}\n… (older tool output trimmed to save tokens)`,
+        };
+      }
+    }
+    if (message.attachments?.some((a) => a.kind === "image" || a.kind === "video")) {
+      imagesKept += 1;
+      if (imagesKept > KEEP_IMAGES) {
+        history[index] = {
+          ...message,
+          attachments: message.attachments.map((attachment) =>
+            attachment.kind === "image" || attachment.kind === "video"
+              ? { ...attachment, data: "" }
+              : attachment,
+          ),
+        };
+      }
+    }
+  }
+}
+
 export interface AgentCallbacks {
   /** Streaming text delta for the assistant bubble. */
   onText: (delta: string) => void;
@@ -23,6 +58,8 @@ export interface AgentCallbacks {
   /** Resolve true to run the tool, false to deny it. */
   requestApproval: (call: ToolCall) => Promise<boolean>;
   executeTool: (call: ToolCall) => Promise<ToolResult>;
+  /** A different provider answered after the active one failed. */
+  onFallback?: (settings: ProviderSettings) => void;
 }
 
 /**
@@ -37,6 +74,8 @@ export async function runAgent(opts: {
   signal: AbortSignal;
   callbacks: AgentCallbacks;
   maxRounds?: number;
+  /** Called only after a provider fails with no streamed text. */
+  fallbacks?: () => Promise<ProviderSettings[]>;
 }): Promise<ChatMessage[]> {
   const { callbacks } = opts;
   const history = [...opts.history];
@@ -48,13 +87,45 @@ export async function runAgent(opts: {
   const failures = new Map<string, number>();
 
   for (let round = 0; round < maxRounds; round += 1) {
-    const { content, toolCalls, usage } = await streamChat({
-      settings: opts.settings,
-      messages: history,
-      tools: opts.tools,
-      signal: opts.signal,
-      onText: callbacks.onText,
-    });
+    // Provider failover: try the active endpoint, then any configured
+    // alternatives (account keys, a local model) when it fails before text.
+    let candidates: ProviderSettings[] = [opts.settings];
+    let fallbacksLoaded = false;
+    let reply: Awaited<ReturnType<typeof streamChat>> | null = null;
+    let lastError: unknown = null;
+    for (let index = 0; index < candidates.length && !reply; index += 1) {
+      const candidate = candidates[index];
+      let gotText = false;
+      try {
+        conserveHistory(history);
+        const result = await streamChat({
+          settings: candidate,
+          messages: history,
+          tools: opts.tools,
+          signal: opts.signal,
+          onText: (delta) => {
+            gotText = true;
+            callbacks.onText(delta);
+          },
+        });
+        if (index > 0) callbacks.onFallback?.(candidate);
+        reply = result;
+      } catch (error) {
+        lastError = error;
+        // Partial output: switching would duplicate or garble the reply.
+        if (gotText) throw error;
+        if (!fallbacksLoaded && opts.fallbacks) {
+          fallbacksLoaded = true;
+          try {
+            candidates = candidates.concat(await opts.fallbacks());
+          } catch {
+            /* no alternatives available */
+          }
+        }
+      }
+    }
+    if (!reply) throw lastError ?? new Error("No provider could answer.");
+    const { content, toolCalls, usage } = reply;
     if (usage) callbacks.onUsage?.(usage);
     const assistant: ChatMessage = {
       id: uid("asst"),

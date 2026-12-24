@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatMessage, ChatSession, FileAttachment, ToolCall } from "./types";
 import { contentToText } from "./messageText";
 
@@ -236,4 +237,19 @@ export function mergeCloudSessions(local: ChatSession[], rows: CloudChatRow[]): 
     }
   }
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** Rust merge on device; the TS merge above stays as the web fallback. */
+export async function mergeCloudSessionsAsync(
+  local: ChatSession[],
+  rows: CloudChatRow[],
+): Promise<ChatSession[]> {
+  if (isTauri()) {
+    try {
+      return await invoke<ChatSession[]>("merge_cloud_chats", { local, rows });
+    } catch {
+      /* fall through to the TS merge */
+    }
+  }
+  return mergeCloudSessions(local, rows);
 }
