@@ -1116,10 +1116,10 @@ export default function App() {
       input.click();
     });
 
-  const selectSession = (id: string) => {
+  const selectSession = (id: string): boolean => {
     if (busy) {
       showToast("Stop the current run first.");
-      return;
+      return false;
     }
     const session = sessions.find((entry) => entry.id === id);
     if (session?.settings?.provider || session?.settings?.model) {
@@ -1138,6 +1138,7 @@ export default function App() {
     setActiveSessionId(id);
     setHistoryPageOpen(false);
     setError(null);
+    return true;
   };
 
   const deleteSession = (id: string) => {
@@ -1534,8 +1535,9 @@ export default function App() {
                   )}
                   onItemClick={(index) => {
                     const session = filteredHistory[index];
-                    if (session) {
-                      selectSession(session.id);
+                    // Only leave the history page when the switch actually
+                    // happened (e.g. not while a run is busy).
+                    if (session && selectSession(session.id)) {
                       setHistoryPageOpen(false);
                     }
                   }}

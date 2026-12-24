@@ -1,6 +1,6 @@
 /*
  * Author: Lumorix Studios
- * Check the LICENSE in the GitHub repo (https://github.com/ForgeBuilds/StructMobile) for more information on permissions to use this code.
+ * Check the LICENSE in the GitHub repo (https://github.com/f-ai-labs/StructMobile) for more information on permissions to use this code.
  */
 
 

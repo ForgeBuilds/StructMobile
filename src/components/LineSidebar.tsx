@@ -200,8 +200,16 @@ const LineSidebar = ({
               itemRefs.current[index] = el;
             }}
             aria-current={activeIndex === index ? 'true' : undefined}
+            role="button"
+            tabIndex={0}
             onClick={() => handleClick(index, label)}
-            className={`relative cursor-pointer before:absolute before:-inset-x-12 before:-inset-y-[6px] before:content-[''] ${tickClass}`}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                handleClick(index, label);
+              }
+            }}
+            className={`relative cursor-pointer py-2.5 before:absolute before:-inset-x-12 before:-inset-y-[6px] before:content-[''] ${tickClass}`}
           >
             {showMarker && (
               <span

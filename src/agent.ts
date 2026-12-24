@@ -33,7 +33,7 @@ const READ_ONLY_TOOLS = new Set([
  * drops the oldest middle once the window fills — locally, no extra
  * summarization request.
  */
-function applyTokenOptimizations(history: ChatMessage[], contextLimit?: number): void {
+export function applyTokenOptimizations(history: ChatMessage[], contextLimit?: number): void {
   const conserved = conserveAgentHistory(history);
   if (conserved !== history) history.splice(0, history.length, ...conserved);
   if (contextLimit && contextLimit > 0) {

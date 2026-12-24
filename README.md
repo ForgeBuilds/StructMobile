@@ -1,8 +1,8 @@
 # Struct Mobile
 
-A phone-sized agent built with **React + Vite + TypeScript** and **Tauri 2**. It is the mobile companion to the [Struct desktop app](https://github.com/ForgeBuilds/Struct) and shares its account, settings and chat database through Supabase.
+A phone-sized agent built with **React + Vite + TypeScript** and **Tauri 2**. It is the mobile companion to the [Struct desktop app](https://github.com/f-ai-labs/Struct) and shares its account, settings and chat database through Supabase.
 
-Repo: <https://github.com/ForgeBuilds/StructMobile>
+Repo: <https://github.com/f-ai-labs/StructMobile>
 
 ## Highlights
 

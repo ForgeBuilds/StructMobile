@@ -871,7 +871,7 @@ export default function SettingsPanel({
                       ))}
                       <input
                         type="color"
-                        aria-label="Custom app background"
+                        aria-label="Custom background"
                         value={
                           ui.customBackground ??
                           (document.documentElement.dataset.theme === "light"
@@ -891,7 +891,7 @@ export default function SettingsPanel({
                     </div>
                   </Row>
                   <Row
-                    title="Prompt bar background"
+                    title="Input field bg"
                     description="Text, icons and pills stay readable on top."
                     stacked
                   >
@@ -1827,7 +1827,7 @@ export default function SettingsPanel({
                 </Group>
                 <Group title="Links">
                   {[
-                    ["GitHub repository", "https://github.com/ForgeBuilds/StructMobile"],
+                    ["GitHub repository", "https://github.com/f-ai-labs/StructMobile"],
                     ["Struct desktop", "https://github.com/Lumorix-studios/Struct"],
                   ].map(([label, href]) => (
                     <a

@@ -1,4 +1,6 @@
 import { streamChat } from "./providers";
+import { applyTokenOptimizations } from "./agent";
+import { quickContextLimit } from "./contextLimits";
 import { executeTool, TOOL_SPECS } from "./tools/registry";
 import type { ChatMessage, ProviderSettings } from "./types";
 
@@ -91,6 +93,9 @@ export async function runSwarm(
     try {
       for (let round = 0; round < MAX_CHILD_ROUNDS; round += 1) {
         if (opts.signal.aborted) throw new Error("Stopped.");
+        // Same local token pipeline as the main agent loop (conserve +
+        // compact) — sub-agents resend their history every round too.
+        applyTokenOptimizations(history, quickContextLimit(opts.settings).limit);
         const { content, toolCalls } = await streamChat({
           settings: opts.settings,
           messages: history,

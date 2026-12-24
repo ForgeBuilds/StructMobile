@@ -4,7 +4,7 @@ version = "1.1.0"
 description = "Struct but for phones"
 authors = ["Madhusudhant207@gmail.com aka founder of Forge"]
 license = "MIT"
-repository = "https://github.com/ForgeBuilds/StructMobile"
+repository = "https://github.com/f-ai-labs/StructMobile"
 edition = "2024"
 rust-version = "1.92"
 
