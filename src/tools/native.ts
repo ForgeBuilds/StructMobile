@@ -83,6 +83,38 @@ export function deviceInfo(): string {
   ].join("\n");
 }
 
+export async function deviceStatus(): Promise<string> {
+  const nav = navigator as Navigator & {
+    connection?: { effectiveType?: string; downlink?: number; saveData?: boolean };
+    deviceMemory?: number;
+  };
+  const connection = nav.connection;
+  let battery = "Unavailable";
+  try {
+    const batteryManager = await (
+      nav as Navigator & {
+        getBattery?: () => Promise<{
+          level: number;
+          charging: boolean;
+          chargingTime: number;
+          dischargingTime: number;
+        }>;
+      }
+    ).getBattery?.();
+    if (batteryManager) {
+      battery = `${Math.round(batteryManager.level * 100)}%${batteryManager.charging ? " (charging)" : ""}`;
+    }
+  } catch {
+    /* Battery status requires browser/device support. */
+  }
+  return [
+    `Network: ${nav.onLine ? "online" : "offline"}`,
+    `Connection: ${connection?.effectiveType ?? "unknown"}${connection?.downlink ? ` · ${connection.downlink} Mbps` : ""}${connection?.saveData ? " · data saver" : ""}`,
+    `Battery: ${battery}`,
+    `Timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+  ].join("\n");
+}
+
 /** Foreground location, asking the OS for permission. */
 export function getLocation(): Promise<string> {
   return new Promise((resolve, reject) => {

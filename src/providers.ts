@@ -215,6 +215,34 @@ export interface StreamResult {  content: string;
   usage?: { input: number; output: number };
 }
 
+/** Browser development requests use Vite's same-origin bridge because most
+ * provider APIs do not permit arbitrary browser origins (CORS). Native builds
+ * continue to make direct requests from Rust/Javascript runtime. */
+export async function providerFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  if (isTauri() || typeof window === "undefined") return fetch(url, init);
+  const method = (init.method ?? "GET").toUpperCase();
+  const headers = new Headers(init.headers);
+  const body = typeof init.body === "string" ? init.body : "";
+  try {
+    const response = await fetch("/__struct_provider", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url,
+        method,
+        headers: Object.fromEntries(headers.entries()),
+        body,
+      }),
+      signal: init.signal ?? undefined,
+    });
+    if (response.headers.get("content-type")?.includes("text/html")) return fetch(url, init);
+    return response;
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    return fetch(url, init);
+  }
+}
+
 /**
  * Stream one assistant reply (SSE) from an OpenAI-compatible endpoint.
  * `onText` fires for each text delta; tool calls are accumulated and returned
@@ -249,14 +277,24 @@ export async function streamChat(opts: {
       ? { tools: toApiTools(opts.tools), tool_choice: "auto" }
       : {}),
   });
+  const url = chatCompletionsUrl(settings.baseUrl);
   const request = () =>
-    fetch(chatCompletionsUrl(settings.baseUrl), {
+    providerFetch(url, {
       method: "POST",
       headers,
       signal: opts.signal,
       body: requestBody,
     });
-  let response = await request();
+  let response: Response;
+  try {
+    response = await request();
+  } catch (error) {
+    if (opts.signal.aborted) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Network request failed for ${url}: ${detail}. Check DNS/TLS/network connectivity and provider CORS configuration.`,
+    );
+  }
   // Same policy as the Rust path: back off on rate limits / server errors.
   for (
     let attempt = 0;

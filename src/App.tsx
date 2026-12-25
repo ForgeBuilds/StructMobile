@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useRef, useState, lazy, memo, Suspense, type ReactNode } from "react";
 import { runAgent, uid } from "./agent";
-import { hydrateFromRust, loadActiveSessionId, loadSessions, loadSettings, saveActiveSessionId, saveSessions, saveSettings, setAccountKeyMode, type MobileSession } from "./store";
+import {
+  hydrateFromRust,
+  loadActiveSessionId,
+  loadSessions,
+  loadSettings,
+  saveActiveSessionId,
+  saveSessions,
+  saveSettings,
+  setAccountKeyMode,
+  type MobileSession,
+} from "./store";
 import { memoryBlockAsync } from "./memory";
-import { PROVIDERS, transcribeAudio } from "./providers";
+import { PROVIDERS, providerFetch, transcribeAudio } from "./providers";
 import { quickContextLimit, resolveContextLimit, type ContextLimitInfo } from "./contextLimits";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
 import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
@@ -60,28 +70,28 @@ import { fetchCloudSettings, deleteCloudChat, fetchCloudChats, fromDesktopProvid
 import { fetchRemoteKey } from "./lib/byok";
 import { mergeCloudSessionsAsync } from "./chatSync";
 import { BorderBeam } from 'border-beam';
-// const SUGGESTIONS = [
-//   {
-//     label: "What can you do?",
-//     desc: "See the tools this phone agent has",
-//     prompt: "What can you do on this phone?",
-//   },
-//   {
-//     label: "Summarize my clipboard",
-//     desc: "Read what you copied",
-//     prompt: "Summarize what's on my clipboard",
-//   },
-//   {
-//     label: "Where am I?",
-//     desc: "Ask for your approximate location",
-//     prompt: "Where am I right now?",
-//   },
-//   {
-//     label: "Save a note",
-//     desc: "Keep a reminder on this device",
-//     prompt: "Save a note: buy oat milk",
-//   },
-// ];
+const SUGGESTIONS = [
+  {
+    label: "What can you do?",
+    desc: "See the tools this phone agent has",
+    prompt: "What can you do on this phone?",
+  },
+  {
+    label: "Summarize my clipboard",
+    desc: "Read what you copied",
+    prompt: "Summarize what's on my clipboard",
+  },
+  {
+    label: "Where am I?",
+    desc: "Ask for your approximate location",
+    prompt: "Where am I right now?",
+  },
+  {
+    label: "Save a note",
+    desc: "Keep a reminder on this device",
+    prompt: "Save a note: buy oat milk",
+  },
+];
 
 /** Stable fallback so the scroll effect does not re-run every render. */
 const EMPTY_MESSAGES: ChatMessage[] = [];
@@ -898,7 +908,7 @@ export default function App() {
     }
     // A local model is the free last resort.
     try {
-      const response = await fetch("http://127.0.0.1:11434/api/tags");
+      const response = await providerFetch("http://127.0.0.1:11434/api/tags");
       if (response.ok) {
         const data = (await response.json()) as { models?: Array<{ name?: string }> };
         const model = data.models?.[0]?.name;
@@ -1180,6 +1190,9 @@ export default function App() {
             {settings.model || "No model selected"}
           </p> 
         </div>
+         <button type="button" onClick={newChat} title="New chat" aria-label= "new chat" className=  "flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-(--fill-2) bg-(--fill-1) hover:text-[var(--text-primary)]">
+              <IoAdd size={16} />
+            </button>
         <DropdownProfile
           name={account?.name}
           email={account?.email}
@@ -1247,13 +1260,14 @@ export default function App() {
             <p className="mt-1.5 max-w-xs text-[11.5px] leading-5 text-muted">
              
             </p>
-            {/* <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {/* <BorderBeam size = "md"> */}
               {SUGGESTIONS.map((suggestion) => (
                 <button
                   key={suggestion.label}
                   type="button"
                   onClick={() => void send(suggestion.prompt)}
-                  className="rounded-xl border border-line bg-panel px-3 py-2.5 text-left transition hover:bg-active"
+                  className="rounded-xl bg-panel px-3 py-2.5 text-left transition hover:bg-active"
                 >
                   <span className="block text-[12.5px] font-medium text-ink">
                     {suggestion.label}
@@ -1261,7 +1275,8 @@ export default function App() {
                   <span className="block text-[10.5px] text-faint">{suggestion.desc}</span>
                 </button>
               ))}
-            </div> */}
+              {/* </BorderBeam> */}
+            </div>
           </div>
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-2">

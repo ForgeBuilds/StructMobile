@@ -101,6 +101,50 @@ const BASE_TOOL_SPECS: ToolSpec[] = [
     parameters: object({}),
   },
   {
+    name: "search_notes",
+    category: "app",
+    description: "Search saved notes by text and return matching notes.",
+    parameters: object({ query: { type: "string", description: "Text to search for." } }, ["query"]),
+  },
+  {
+    name: "device_status",
+    category: "device",
+    description: "Get online/network, battery, and timezone status where the platform exposes it.",
+    parameters: object({}),
+  },
+  {
+    name: "open_maps",
+    category: "network",
+    description: "Open a map search or coordinates in the device maps/browser handler.",
+    parameters: object({
+      query: { type: "string", description: "Place or address to search." },
+      latitude: { type: "number", description: "Optional latitude." },
+      longitude: { type: "number", description: "Optional longitude." },
+    }),
+  },
+  {
+    name: "convert_units",
+    category: "app",
+    description: "Convert a numeric value between common units.",
+    parameters: object({
+      value: { type: "number" },
+      from: { type: "string", description: "Source unit, for example km, mi, kg, lb, C, F." },
+      to: { type: "string", description: "Target unit." },
+    }, ["value", "from", "to"]),
+  },
+  {
+    name: "calculate",
+    category: "app",
+    description: "Safely evaluate a basic arithmetic expression with +, -, *, /, parentheses, and decimals.",
+    parameters: object({ expression: { type: "string" } }, ["expression"]),
+  },
+  {
+    name: "generate_uuid",
+    category: "app",
+    description: "Generate a random UUID.",
+    parameters: object({}),
+  },
+  {
     name: "ask_user",
     category: "app",
     description:
@@ -272,6 +316,102 @@ export interface ToolContext {
 
 const ok = (output: string): ToolResult => ({ ok: true, output });
 
+function calculateExpression(expression: string): number {
+  let index = 0;
+  const peek = () => expression[index] ?? "";
+  const skip = () => {
+    while (/\s/.test(peek())) index += 1;
+  };
+  const number = (): number => {
+    skip();
+    const match = expression.slice(index).match(/^(?:\d+(?:\.\d*)?|\.\d+)/);
+    if (!match) throw new Error("Expected a number.");
+    index += match[0].length;
+    return Number(match[0]);
+  };
+  const factor = (): number => {
+    skip();
+    if (peek() === "+") {
+      index += 1;
+      return factor();
+    }
+    if (peek() === "-") {
+      index += 1;
+      return -factor();
+    }
+    if (peek() === "(") {
+      index += 1;
+      const value = sum();
+      skip();
+      if (peek() !== ")") throw new Error("Missing closing parenthesis.");
+      index += 1;
+      return value;
+    }
+    return number();
+  };
+  const term = (): number => {
+    let value = factor();
+    while (true) {
+      skip();
+      if (peek() === "*") {
+        index += 1;
+        value *= factor();
+      } else if (peek() === "/") {
+        index += 1;
+        const divisor = factor();
+        if (divisor === 0) throw new Error("Division by zero.");
+        value /= divisor;
+      } else return value;
+    }
+  };
+  const sum = (): number => {
+    let value = term();
+    while (true) {
+      skip();
+      if (peek() === "+") {
+        index += 1;
+        value += term();
+      } else if (peek() === "-") {
+        index += 1;
+        value -= term();
+      } else return value;
+    }
+  };
+  const result = sum();
+  skip();
+  if (index !== expression.length) throw new Error(`Unexpected "${peek()}".`);
+  return result;
+}
+
+function convertUnits(value: number, fromRaw: string, toRaw: string): number {
+  const from = fromRaw.toLowerCase();
+  const to = toRaw.toLowerCase();
+  const linear: Record<string, number> = {
+    m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, yd: 0.9144, ft: 0.3048, in: 0.0254,
+    g: 1, kg: 1000, mg: 0.001, lb: 453.59237, oz: 28.349523125,
+    s: 1, ms: 0.001, min: 60, h: 3600,
+  };
+  if (from in linear && to in linear) {
+    const fromLengths = ["m", "km", "cm", "mm", "mi", "yd", "ft", "in"];
+    const fromWeights = ["g", "kg", "mg", "lb", "oz"];
+    const fromTimes = ["s", "ms", "min", "h"];
+    const compatible =
+      (fromLengths.includes(from) && fromLengths.includes(to)) ||
+      (fromWeights.includes(from) && fromWeights.includes(to)) ||
+      (fromTimes.includes(from) && fromTimes.includes(to));
+    if (!compatible) throw new Error("Those units measure different quantities.");
+    return value * linear[from] / linear[to];
+  }
+  if (from === "c" && to === "f") return value * 9 / 5 + 32;
+  if (from === "f" && to === "c") return (value - 32) * 5 / 9;
+  if (from === "c" && to === "k") return value + 273.15;
+  if (from === "k" && to === "c") return value - 273.15;
+  if (from === "f" && to === "k") return (value - 32) * 5 / 9 + 273.15;
+  if (from === "k" && to === "f") return (value - 273.15) * 9 / 5 + 32;
+  if (from === to) return value;
+  throw new Error(`Unsupported conversion: ${fromRaw} to ${toRaw}.`);
+}
+
 /** Run one tool call, converting every failure into a tool result the model
  *  can read instead of crashing the agent loop. */
 export async function executeTool(
@@ -329,6 +469,46 @@ export async function executeTool(
             .join("\n"),
         );
       }
+      case "search_notes": {
+        const query = String(args.query ?? "").trim().toLowerCase();
+        if (!query) return { ok: false, output: "A search query is required." };
+        const notes = (await loadNotesAsync()).filter((note) =>
+          note.text.toLowerCase().includes(query),
+        );
+        return ok(
+          notes.length === 0
+            ? "No matching notes."
+            : notes
+            .slice(0, 20)
+            .map((note) => `- ${note.id} · ${new Date(note.at).toLocaleString()}: ${note.text}`)
+            .join("\n"),
+        );
+      }
+      case "device_status":
+        return ok(await native.deviceStatus());
+      case "open_maps": {
+        const latitude = args.latitude;
+        const longitude = args.longitude;
+        const query = String(args.query ?? "").trim();
+        const url =
+          latitude !== undefined && longitude !== undefined
+            ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${String(latitude)},${String(longitude)}`)}`
+            : query
+              ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`
+              : "";
+        if (!url) return { ok: false, output: "Provide a place/query or latitude and longitude." };
+        return ok(await native.openExternal(url));
+      }
+      case "convert_units": {
+        const value = Number(args.value);
+        if (!Number.isFinite(value)) return { ok: false, output: "A numeric value is required." };
+        const converted = convertUnits(value, String(args.from ?? ""), String(args.to ?? ""));
+        return ok(`${value} ${String(args.from)} = ${Number(converted.toPrecision(12))} ${String(args.to)}`);
+      }
+      case "calculate":
+        return ok(String(calculateExpression(String(args.expression ?? "").trim())));
+      case "generate_uuid":
+        return ok(crypto.randomUUID());
       case "ask_user": {
         const options = Array.isArray(args.options)
           ? args.options.map(String)

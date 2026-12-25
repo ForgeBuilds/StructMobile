@@ -19,7 +19,7 @@ import {
   IoStatsChartOutline,
 } from "react-icons/io5";
 import AccountSection from "./AccountSection";
-import { PROVIDERS } from "../providers";
+import { PROVIDERS, providerFetch } from "../providers";
 import type { ProviderSettings, ToolCategory } from "../types";
 import type { NeoUser, Profile } from "../lib/auth";
 import type { MobileUiSettings } from "../mobileSettings";
@@ -671,7 +671,7 @@ export default function SettingsPanel({
     try {
       const base = settings.baseUrl.trim().replace(/\/+$/, "");
       if (!base) throw new Error("Set an API base URL first.");
-      const response = await fetch(`${base}/models`, {
+      const response = await providerFetch(`${base}/models`, {
         headers: settings.apiKey.trim()
           ? { Authorization: `Bearer ${settings.apiKey.trim()}` }
           : {},
