@@ -568,7 +568,7 @@ const AccountSection = memo(function AccountSection({
         >
           <button
             type="button"
-            onClick={() => void openExternalUrl("https://f-ai.github.io/FH/")}
+            onClick={() => void openExternalUrl("https://f-ai-labs.github.io/F-AI_HQ/")}
             className={QUIET_BUTTON}
           >
             <IoOpenOutline size={13} />
