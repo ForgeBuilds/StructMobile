@@ -1828,7 +1828,7 @@ export default function SettingsPanel({
                 <Group title="Links">
                   {[
                     ["GitHub repository", "https://github.com/f-ai-labs/StructMobile"],
-                    ["Struct desktop", "https://github.com/Lumorix-studios/Struct"],
+                    ["Struct desktop", "https://github.com/f-ai-labs/Struct"],
                   ].map(([label, href]) => (
                     <a
                       key={href}
