@@ -1,6 +1,6 @@
 //! Chat-row compatibility and cloud merging, ported from src/chatSync.ts.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const ROLES: [&str; 4] = ["system", "user", "assistant", "tool"];
 const TOOL_LIMIT: usize = 12_000;
@@ -33,7 +33,8 @@ fn content_to_text(content: &Value) -> String {
                                 "\n[tool: {}]\n",
                                 record.get("name").and_then(Value::as_str).unwrap_or("tool")
                             ));
-                        } else if record.get("type").and_then(Value::as_str) == Some("tool_result") {
+                        } else if record.get("type").and_then(Value::as_str) == Some("tool_result")
+                        {
                             out.push_str(&content_to_text(
                                 record.get("content").unwrap_or(&Value::Null),
                             ));
@@ -93,7 +94,10 @@ fn parse_args(value: &Value) -> Value {
 
 fn from_desktop_message(raw: &Value, index: usize, chat_id: &str) -> Value {
     let record = raw.as_object().cloned().unwrap_or_default();
-    let role_raw = record.get("role").and_then(Value::as_str).unwrap_or("assistant");
+    let role_raw = record
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("assistant");
     let role = role_of(role_raw);
     let content = content_to_text(record.get("content").unwrap_or(&Value::Null));
     let tool_calls: Vec<Value> = record
@@ -140,15 +144,14 @@ fn from_desktop_message(raw: &Value, index: usize, chat_id: &str) -> Value {
         }
     }
 
-    let ok = record
-        .get("ok")
-        .and_then(Value::as_bool)
-        .or_else(|| {
-            (role == "tool").then(|| {
-                let lower = content.trim().to_lowercase();
-                !(lower.starts_with("error") || lower.starts_with("failed") || lower.starts_with("exception"))
-            })
-        });
+    let ok = record.get("ok").and_then(Value::as_bool).or_else(|| {
+        (role == "tool").then(|| {
+            let lower = content.trim().to_lowercase();
+            !(lower.starts_with("error")
+                || lower.starts_with("failed")
+                || lower.starts_with("exception"))
+        })
+    });
 
     json!({
         "id": format!("cloud_{chat_id}_{index}"),
@@ -221,12 +224,17 @@ pub(crate) fn chrono_like_parse(value: &str) -> Option<u64> {
     let time_part = rest.trim_end_matches('Z');
     let (time, offset_minutes) = match time_part.rfind(['+', '-']) {
         Some(index) if index > 7 => {
-            let sign = if &time_part[index..index + 1] == "-" { -1 } else { 1 };
+            let sign = if &time_part[index..index + 1] == "-" {
+                -1
+            } else {
+                1
+            };
             let offset = &time_part[index + 1..];
             let (hours, minutes) = offset.split_once(':').unwrap_or((offset, "0"));
             (
                 &time_part[..index],
-                sign * (hours.parse::<i64>().unwrap_or(0) * 60 + minutes.parse::<i64>().unwrap_or(0)),
+                sign * (hours.parse::<i64>().unwrap_or(0) * 60
+                    + minutes.parse::<i64>().unwrap_or(0)),
             )
         }
         _ => (time_part, 0),
@@ -293,7 +301,11 @@ pub fn merge_cloud_chats(local: Vec<Value>, rows: Vec<Value>) -> Vec<Value> {
     let mut sessions: Vec<Value> = local;
     for row in &rows {
         let remote = row_to_session(row);
-        let id = remote.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = remote
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let remote_at = remote.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
         let current_index = sessions
             .iter()
@@ -312,7 +324,9 @@ pub fn merge_cloud_chats(local: Vec<Value>, rows: Vec<Value>) -> Vec<Value> {
                 .map(|messages| {
                     messages
                         .iter()
-                        .filter(|message| message.get("role").and_then(Value::as_str) == Some("tool"))
+                        .filter(|message| {
+                            message.get("role").and_then(Value::as_str) == Some("tool")
+                        })
                         .cloned()
                         .collect()
                 })
@@ -331,7 +345,14 @@ pub fn merge_cloud_chats(local: Vec<Value>, rows: Vec<Value>) -> Vec<Value> {
             sessions.push(merged);
         }
     }
-    sessions.sort_by_key(|session| std::cmp::Reverse(session.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
+    sessions.sort_by_key(|session| {
+        std::cmp::Reverse(
+            session
+                .get("updatedAt")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )
+    });
     sessions
 }
 

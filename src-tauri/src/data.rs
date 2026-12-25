@@ -1,7 +1,7 @@
 //! JSON-file-backed local data domains. Memory is ported here first; notes,
 //! reminders, usage and connectors follow the same pattern.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::AppHandle;
 
 const MEMORY_KEY: &str = "struct-mobile.memory.v1";
@@ -156,7 +156,11 @@ pub fn reminders_mark_fired(app: AppHandle, ids: Vec<String>) -> Result<(), Stri
     let next: Vec<Value> = reminders
         .into_iter()
         .map(|mut reminder| {
-            let id = reminder.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let id = reminder
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             if ids.contains(&id) {
                 reminder["fired"] = Value::Bool(true);
             }
@@ -172,9 +176,8 @@ const MAX_USAGE_RECENT: usize = 500;
 fn read_usage(app: &AppHandle) -> Result<Value, String> {
     let path = crate::state_file(app, USAGE_KEY)?;
     match std::fs::read_to_string(path) {
-        Ok(text) => Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| {
-            json!({ "input": 0, "output": 0, "requests": 0, "recent": [] })
-        })),
+        Ok(text) => Ok(serde_json::from_str::<Value>(&text)
+            .unwrap_or_else(|_| json!({ "input": 0, "output": 0, "requests": 0, "recent": [] }))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok(json!({ "input": 0, "output": 0, "requests": 0, "recent": [] }))
         }
@@ -244,8 +247,12 @@ pub fn usage_merge(app: AppHandle, entries: Vec<Value>) -> Result<Value, String>
     if fresh.is_empty() {
         return Ok(store);
     }
-    store["input"] = json!(as_u64(store.get("input")) + fresh.iter().map(|e| as_u64(e.get("input"))).sum::<u64>());
-    store["output"] = json!(as_u64(store.get("output")) + fresh.iter().map(|e| as_u64(e.get("output"))).sum::<u64>());
+    store["input"] = json!(
+        as_u64(store.get("input")) + fresh.iter().map(|e| as_u64(e.get("input"))).sum::<u64>()
+    );
+    store["output"] = json!(
+        as_u64(store.get("output")) + fresh.iter().map(|e| as_u64(e.get("output"))).sum::<u64>()
+    );
     store["requests"] = json!(as_u64(store.get("requests")) + fresh.len() as u64);
     let mut merged: Vec<Value> = fresh.into_iter().chain(recent).collect();
     merged.sort_by_key(|entry| std::cmp::Reverse(as_u64(entry.get("at"))));
@@ -282,7 +289,10 @@ pub fn fire_due_reminders(app: &AppHandle) -> Result<Vec<String>, String> {
                 .and_then(Value::as_u64)
                 .unwrap_or(u64::MAX)
                 <= now;
-            let already = reminder.get("fired").and_then(Value::as_bool).unwrap_or(false);
+            let already = reminder
+                .get("fired")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if due && !already {
                 let text = reminder
                     .get("text")

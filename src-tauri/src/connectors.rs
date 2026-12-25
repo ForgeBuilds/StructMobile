@@ -1,7 +1,7 @@
 //! OAuth connector storage, token exchange and authenticated API calls.
 
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::AppHandle;
 
 const CONNECTORS_KEY: &str = "struct-mobile.connectors.v1";
@@ -151,6 +151,7 @@ pub async fn connector_http(
     path: String,
     method: Option<String>,
     body: Option<String>,
+    headers: Option<std::collections::HashMap<String, String>>,
 ) -> Result<String, String> {
     let connector = find(&app, &id)?;
     let token = connector
@@ -158,7 +159,10 @@ pub async fn connector_http(
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or("Connector is not connected.")?;
-    if let Some(expires) = connector.pointer("/tokens/expiresAt").and_then(Value::as_u64) {
+    if let Some(expires) = connector
+        .pointer("/tokens/expiresAt")
+        .and_then(Value::as_u64)
+    {
         if expires < now_ms() {
             return Err("Connector expired. Reconnect it in Settings → Connectors.".into());
         }
@@ -171,7 +175,14 @@ pub async fn connector_http(
     let url = if path.starts_with("http://") || path.starts_with("https://") {
         path.clone()
     } else {
-        format!("{base}{}", if path.starts_with('/') { path.clone() } else { format!("/{path}") })
+        format!(
+            "{base}{}",
+            if path.starts_with('/') {
+                path.clone()
+            } else {
+                format!("/{path}")
+            }
+        )
     };
     let client = client();
     let verb = method.as_deref().unwrap_or("GET").to_uppercase();
@@ -183,6 +194,13 @@ pub async fn connector_http(
         _ => client.get(&url),
     }
     .bearer_auth(token);
+    if let Some(extra_headers) = headers {
+        for (name, value) in extra_headers {
+            if !name.eq_ignore_ascii_case("authorization") {
+                request = request.header(name, value);
+            }
+        }
+    }
     if let Some(payload) = body {
         request = request
             .header("Content-Type", "application/json")

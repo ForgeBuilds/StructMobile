@@ -1,6 +1,7 @@
 import { addNoteAsync, loadNotesAsync } from "../store";
 import type { ToolResult, ToolSpec } from "../types";
 import * as native from "./native";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { GITHUB_TOOL_SPECS, executeGitHubTool, isGitHubTool } from "../plugins";
 import { addReminderAsync, cancelReminderAsync, loadRemindersAsync } from "../reminders";
 import { rustDeviceInfo } from "../rust";
@@ -72,6 +73,16 @@ const BASE_TOOL_SPECS: ToolSpec[] = [
     category: "network",
     description: "Open an http(s) link in the device browser.",
     parameters: object({ url: { type: "string", description: "URL to open." } }, ["url"]),
+  },
+  {
+    name: "web_search",
+    category: "network",
+    description:
+      "Search the web and return numbered results with source URLs/citations. Native/Tauri builds use Rust.",
+    parameters: object({
+      query: { type: "string", description: "Search query." },
+      maxResults: { type: "number", description: "Maximum results (1-20, default 10)." },
+    }, ["query"]),
   },
   {
     name: "get_location",
@@ -303,6 +314,63 @@ const BASE_TOOL_SPECS: ToolSpec[] = [
       ["connector", "path"],
     ),
   },
+  {
+    name: "google_calendar_list",
+    category: "network",
+    description: "List upcoming events from a connected Google Workspace connector.",
+    parameters: object({
+      connector: { type: "string", description: "Connector name (default: Google Workspace)." },
+      maxResults: { type: "number", description: "Maximum events to return (default 10)." },
+    }),
+  },
+  {
+    name: "gmail_search",
+    category: "network",
+    description: "Search Gmail messages through a connected Google Workspace connector.",
+    parameters: object({
+      connector: { type: "string", description: "Connector name (default: Google Workspace)." },
+      query: { type: "string", description: "Gmail search query." },
+      maxResults: { type: "number", description: "Maximum messages (default 10)." },
+    }, ["query"]),
+  },
+  {
+    name: "slack_search",
+    category: "network",
+    description: "Search Slack messages through a connected Slack connector.",
+    parameters: object({
+      connector: { type: "string", description: "Connector name (default: Slack)." },
+      query: { type: "string", description: "Slack search query." },
+    }, ["query"]),
+  },
+  {
+    name: "slack_send",
+    category: "network",
+    description: "Send a message with a connected Slack connector.",
+    parameters: object({
+      connector: { type: "string", description: "Connector name (default: Slack)." },
+      channel: { type: "string", description: "Channel ID or name." },
+      text: { type: "string", description: "Message text." },
+    }, ["channel", "text"]),
+  },
+  {
+    name: "notion_search",
+    category: "network",
+    description: "Search accessible Notion pages/databases through a connected Notion connector.",
+    parameters: object({
+      connector: { type: "string", description: "Connector name (default: Notion)." },
+      query: { type: "string", description: "Search text." },
+    }),
+  },
+  {
+    name: "linear_issues",
+    category: "network",
+    description: "List issues from Linear through a connected Linear connector.",
+    parameters: object({
+      connector: { type: "string", description: "Connector name (default: Linear)." },
+      query: { type: "string", description: "Optional issue title/text filter." },
+      limit: { type: "number", description: "Maximum issues (default 10)." },
+    }),
+  },
 ];
 
 /** Built-in device tools plus the connected-service plugins. */
@@ -451,6 +519,17 @@ export async function executeTool(
         );
       case "open_url":
         return ok(await native.openExternal(String(args.url ?? "")));
+      case "web_search":
+        if (!isTauri()) {
+          return {
+            ok: false,
+            output: "Rust web search is available in the native APK/Tauri build. Browser preview is not a Rust runtime.",
+          };
+        }
+        return ok(await invoke<string>("web_search", {
+          query: String(args.query ?? ""),
+          maxResults: args.maxResults === undefined ? null : Math.max(1, Math.min(20, Number(args.maxResults))),
+        }));
       case "get_location":
         return ok(await native.getLocation());
       case "vibrate":
@@ -629,6 +708,64 @@ export async function executeTool(
             body: args.body ? String(args.body) : undefined,
           }),
         );
+      case "google_calendar_list": {
+        const connector = String(args.connector ?? "Google Workspace");
+        const maxResults = Math.max(1, Math.min(50, Number(args.maxResults ?? 10) || 10));
+        return ok(await connectorRequest(
+          connector,
+          `/calendar/v3/calendars/primary/events?maxResults=${maxResults}&singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(new Date().toISOString())}`,
+        ));
+      }
+      case "gmail_search": {
+        const query = String(args.query ?? "").trim();
+        if (!query) return { ok: false, output: "A Gmail search query is required." };
+        const maxResults = Math.max(1, Math.min(50, Number(args.maxResults ?? 10) || 10));
+        return ok(await connectorRequest(
+          String(args.connector ?? "Google Workspace"),
+          `/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=${maxResults}`,
+        ));
+      }
+      case "slack_search":
+        return ok(await connectorRequest(
+          String(args.connector ?? "Slack"),
+          `/search.messages?query=${encodeURIComponent(String(args.query ?? "").trim())}`,
+        ));
+      case "slack_send": {
+        const channel = String(args.channel ?? "").trim();
+        const text = String(args.text ?? "").trim();
+        if (!channel || !text) return { ok: false, output: "Slack channel and text are required." };
+        return ok(await connectorRequest(
+          String(args.connector ?? "Slack"),
+          "/chat.postMessage",
+          { method: "POST", body: JSON.stringify({ channel, text }) },
+        ));
+      }
+      case "notion_search": {
+        return ok(await connectorRequest(
+          String(args.connector ?? "Notion"),
+          "/search",
+          {
+            method: "POST",
+            body: JSON.stringify({ query: String(args.query ?? ""), page_size: 20 }),
+            headers: { "Notion-Version": "2022-06-28" },
+          },
+        ));
+      }
+      case "linear_issues": {
+        const limit = Math.max(1, Math.min(50, Number(args.limit ?? 10) || 10));
+        const filter = String(args.query ?? "").trim();
+        const query = filter
+          ? `query Issues($filter: IssueFilter, $limit: Int!) { issues(filter: $filter, first: $limit) { nodes { identifier title url } } }`
+          : `query Issues($limit: Int!) { issues(first: $limit) { nodes { identifier title url } } }`;
+        const variables = filter
+          ? { limit, filter: { searchableText: { containsIgnoreCase: filter } } }
+          : { limit };
+        return ok(await connectorRequest(
+          String(args.connector ?? "Linear"),
+          "/graphql",
+          { method: "POST", body: JSON.stringify({ query, variables }) },
+        ));
+      }
       default:
         if (isGitHubTool(name)) return executeGitHubTool(name, args);
         return { ok: false, output: `Unknown tool: ${name}` };

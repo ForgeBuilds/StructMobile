@@ -4,5 +4,7 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Struct uses the microphone to dictate messages to your agent.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Struct uses your location only when you ask tools to find where you are or open map locations.</string>
 </dict>
 </plist>

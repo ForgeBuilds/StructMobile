@@ -209,7 +209,7 @@ export function setConnectorToken(
 export async function connectorRequest(
   idOrName: string,
   path: string,
-  options: { method?: string; body?: string } = {},
+  options: { method?: string; body?: string; headers?: Record<string, string> } = {},
 ): Promise<string> {
   const connector = loadConnectors().find(
     (entry) => entry.id === idOrName || entry.name.toLowerCase() === idOrName.toLowerCase(),
@@ -225,6 +225,7 @@ export async function connectorRequest(
       path,
       method: options.method ?? null,
       body: options.body ?? null,
+      headers: options.headers ?? null,
     });
   }
   const base = connector.baseUrl.replace(/\/+$/, "");
@@ -236,6 +237,7 @@ export async function connectorRequest(
     headers: {
       Authorization: `Bearer ${connector.tokens.accessToken}`,
       ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers ?? {}),
     },
     body: options.body,
   });

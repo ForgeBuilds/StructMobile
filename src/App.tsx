@@ -15,7 +15,7 @@ import { memoryBlockAsync } from "./memory";
 import { PROVIDERS, providerFetch, transcribeAudio } from "./providers";
 import { quickContextLimit, resolveContextLimit, type ContextLimitInfo } from "./contextLimits";
 import { TOOL_SPECS, executeTool } from "./tools/registry";
-import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall } from "./types";
+import type { ChatMessage, FileAttachment, ProviderSettings, ToolCall, ToolSpec } from "./types";
 import ApprovalSheet from "./components/ApprovalSheet";
 import DropdownProfile from "./components/DropdownProfile";
 import ContextWindowVisualizer from "./components/ui/ContextWindowVisualizer";
@@ -929,6 +929,35 @@ export default function App() {
     return list;
   };
 
+  const toolsForPrompt = (prompt: string): ToolSpec[] => {
+    const text = prompt.toLowerCase();
+    const names = new Set<string>();
+    if (/where\s+(?:am i|is)|current location|my location|coordinates|nearby|open maps|map of/.test(text)) {
+      ["get_location", "open_maps", "device_status", "device_info"].forEach((name) => names.add(name));
+    }
+    if (/clipboard|copied|paste/.test(text)) {
+      ["read_clipboard", "write_clipboard"].forEach((name) => names.add(name));
+    }
+    if (/note|notes/.test(text)) {
+      ["save_note", "list_notes", "search_notes"].forEach((name) => names.add(name));
+    }
+    if (/remind|reminder|timer/.test(text)) {
+      ["set_reminder", "list_reminders", "cancel_reminder"].forEach((name) => names.add(name));
+    }
+    if (/email|mail/.test(text)) ["compose_email"].forEach((name) => names.add(name));
+    if (/sms|text (?:me|someone)|phone call|call /.test(text)) {
+      ["send_sms", "call_phone"].forEach((name) => names.add(name));
+    }
+    if (/calendar|schedule|meeting|event/.test(text)) ["create_calendar_event"].forEach((name) => names.add(name));
+    if (/document|markdown|write (?:a )?(?:html|md)/.test(text)) ["create_document"].forEach((name) => names.add(name));
+    if (/convert|kilomet|mile|pound|fahrenheit|celsius/.test(text)) ["convert_units"].forEach((name) => names.add(name));
+    if (/calculate|math|expression/.test(text)) ["calculate"].forEach((name) => names.add(name));
+    if (/battery|network|timezone|device status/.test(text)) ["device_status"].forEach((name) => names.add(name));
+    if (/uuid|unique id/.test(text)) ["generate_uuid"].forEach((name) => names.add(name));
+    if (names.size === 0) return TOOL_SPECS;
+    return TOOL_SPECS.filter((tool) => names.has(tool.name));
+  };
+
   // Token conservation/compaction now happens locally inside runAgent
   // (historyCompaction.ts, ported from desktop) — no extra summarization
   // request is spent before the turn starts.
@@ -968,7 +997,7 @@ export default function App() {
         settings: { ...settings, systemPrompt: settings.systemPrompt + (await memoryBlockAsync().catch(() => "")) },
         history,
         contextLimit: quickContextLimit(settings).limit,
-        tools: TOOL_SPECS,
+        tools: toolsForPrompt(text),
         signal: controller.signal,
         fallbacks: buildFallbacks,
         callbacks: {
@@ -1175,7 +1204,7 @@ export default function App() {
         </div>
       )}
       {toast && (
-        <div className="pointer-events-none fixed inset-x-3 top-14 z-50 rounded-xl border border-line bg-elevated px-3 py-2 text-[12px] text-ink shadow-lg">
+        <div className="pointer-events-none fixed inset-x-3 top-[max(env(safe-area-inset-top)+4rem,5.25rem)] z-50 rounded-xl border border-line bg-elevated px-3 py-3 text-[12px] text-ink shadow-lg">
           {toast}
         </div>
       )}
@@ -1206,7 +1235,7 @@ export default function App() {
               type="button"
               aria-label="Account menu"
               title="Account menu"
-              className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-panel text-[11px] font-medium text-secondary transition hover:bg-active"
+              className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-panel text-[11px] font-medium text-secondary transition hover:bg-active my-3"
             >
               {account?.avatarUrl ? (
                 <img src={account.avatarUrl} alt="" className="h-full w-full object-cover" />

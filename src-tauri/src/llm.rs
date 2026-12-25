@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Deserialize)]
@@ -189,7 +189,8 @@ fn to_api_tools(tools: &[ToolDefinition]) -> Vec<Value> {
         .collect()
 }
 
-fn chat_completions_url(base_url: &str) -> Result<String, String> {    let base = base_url.trim().trim_end_matches('/');
+fn chat_completions_url(base_url: &str) -> Result<String, String> {
+    let base = base_url.trim().trim_end_matches('/');
     if base.is_empty() {
         return Err("Set an API base URL in Settings.".into());
     }
@@ -267,7 +268,11 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
             "API error ({}): {} {}",
             status.as_u16(),
             detail.chars().take(500).collect::<String>(),
-            if retryable { "(the provider kept rate-limiting; try again or switch providers)" } else { "" }
+            if retryable {
+                "(the provider kept rate-limiting; try again or switch providers)"
+            } else {
+                ""
+            }
         ));
     };
 
@@ -300,7 +305,10 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
             saw_sse = true;
             if let Some(raw) = parsed.get("usage").filter(|value| !value.is_null()) {
                 usage = Some(UsagePayload {
-                    input: raw.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
+                    input: raw
+                        .get("prompt_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
                     output: raw
                         .get("completion_tokens")
                         .and_then(Value::as_u64)
@@ -355,7 +363,11 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
                 .and_then(Value::as_array)
             {
                 for (index, call) in calls.iter().enumerate() {
-                    let id = call.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let id = call
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let name = call
                         .pointer("/function/name")
                         .and_then(Value::as_str)
@@ -373,7 +385,10 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
             }
             if let Some(raw_usage) = parsed.get("usage").filter(|value| !value.is_null()) {
                 usage = Some(UsagePayload {
-                    input: raw_usage.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
+                    input: raw_usage
+                        .get("prompt_tokens")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
                     output: raw_usage
                         .get("completion_tokens")
                         .and_then(Value::as_u64)
@@ -405,7 +420,7 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
 
 #[cfg(test)]
 mod tests {
-    use super::{chat_completions_url, to_api_messages, HistoryMessage};
+    use super::{HistoryMessage, chat_completions_url, to_api_messages};
     use serde_json::json;
 
     #[test]
@@ -439,6 +454,9 @@ mod tests {
         assert_eq!(api[0]["content"], "hi");
         assert_eq!(api[1]["tool_calls"][0]["function"]["name"], "get_time");
         assert_eq!(api[2]["tool_call_id"], "c1");
-        assert_eq!(api[3]["content"][1]["image_url"]["url"], "data:image/png;base64,xx");
+        assert_eq!(
+            api[3]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,xx"
+        );
     }
 }

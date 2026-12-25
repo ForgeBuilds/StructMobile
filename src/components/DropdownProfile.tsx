@@ -42,7 +42,7 @@ const ProfileDropdown = ({
   return (
     <DropdownMenu defaultOpen={defaultOpen}>
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent className='w-56 rounded-xl border-line bg-elevated p-1.5 shadow-xl' align={align || 'end'} sideOffset={8}>
+      <DropdownMenuContent className='w-56 rounded-xl bg-elevated p-1.5 shadow-xl' align={align || 'end'} sideOffset={8}>
         <DropdownMenuLabel className='flex items-center gap-2.5 px-2.5 py-2 font-normal'>
           <Avatar className='size-9'>
             {avatarUrl ? <AvatarImage src={avatarUrl} alt={name ?? 'Account'} /> : null}

@@ -2,7 +2,7 @@
 //! all executed in Rust.
 
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::AppHandle;
 
 const GITHUB_KEY: &str = "struct-mobile.github.v1";
@@ -19,8 +19,11 @@ fn read_auth(app: &AppHandle) -> Result<Option<Value>, String> {
 fn write_auth(app: &AppHandle, value: &Value) -> Result<(), String> {
     let path = crate::state_file(app, GITHUB_KEY)?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string(value).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        &tmp,
+        serde_json::to_string(value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
@@ -127,8 +130,8 @@ fn valid_repo(repo: &str) -> bool {
 
 #[tauri::command]
 pub async fn github_tool(app: AppHandle, name: String, args: Value) -> Result<String, String> {
-    let auth = read_auth(&app)?
-        .ok_or("GitHub is not connected. Add a token in Settings → Connectors.")?;
+    let auth =
+        read_auth(&app)?.ok_or("GitHub is not connected. Add a token in Settings → Connectors.")?;
     let token = auth
         .get("token")
         .and_then(Value::as_str)
@@ -151,7 +154,11 @@ pub async fn github_tool(app: AppHandle, name: String, args: Value) -> Result<St
             Ok(list
                 .iter()
                 .map(|repo| {
-                    let private = if repo.get("private").and_then(Value::as_bool).unwrap_or(false) {
+                    let private = if repo
+                        .get("private")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
                         " (private)"
                     } else {
                         ""
@@ -234,7 +241,10 @@ pub async fn github_tool(app: AppHandle, name: String, args: Value) -> Result<St
             Ok(format!(
                 "Created issue #{}: {}",
                 created.get("number").and_then(Value::as_u64).unwrap_or(0),
-                created.get("html_url").and_then(Value::as_str).unwrap_or("")
+                created
+                    .get("html_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
             ))
         }
         other => Err(format!("Unknown GitHub tool: {other}")),

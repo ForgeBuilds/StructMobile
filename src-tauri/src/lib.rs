@@ -2,13 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::{Emitter, Manager};
 
+mod artifacts;
+mod chatsync;
+mod connectors;
+mod data;
+mod github;
 mod llm;
 mod tools;
-mod data;
-mod connectors;
-mod github;
-mod chatsync;
-mod artifacts;
 
 /// Durable app state lives in Rust: JSON files under the app data directory.
 /// The React UI keeps its in-memory state and calls these commands.
@@ -128,6 +128,8 @@ pub fn run() {
             tools::clipboard_write,
             tools::notify,
             tools::open_link,
+            tools::web_search,
+            tools::tool_catalog,
             data::memory_list,
             data::memory_remember,
             data::memory_forget,
@@ -165,11 +167,13 @@ pub fn run() {
             }
             // Rust owns reminder scheduling while the app runs.
             let handle = app.handle().clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(30));
-                if let Ok(fired) = crate::data::fire_due_reminders(&handle) {
-                    if !fired.is_empty() {
-                        let _ = handle.emit("reminder:fired", fired);
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    if let Ok(fired) = crate::data::fire_due_reminders(&handle) {
+                        if !fired.is_empty() {
+                            let _ = handle.emit("reminder:fired", fired);
+                        }
                     }
                 }
             });

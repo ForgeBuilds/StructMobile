@@ -41,6 +41,7 @@ import {
   removeConnector,
   setConnectorToken,
 } from "../connectors";
+import { CONNECTOR_PRESETS } from "../connectorCatalog";
 import { openExternal } from "../tools/native";
 import appIcon from "../assets/images/icon.png";
 
@@ -223,18 +224,18 @@ function TokenUsageChart({
 }
 
 const inputClass =
-  "h-10 w-full min-w-0 rounded-xl bg-(--fill-2) px-3 text-[12.5px] text-ink outline-none placeholder:text-faint ";
+  "h-11 w-full min-w-0 rounded-2xl border border-line/70 bg-panel px-3.5 text-[13px] text-ink outline-none transition placeholder:text-faint focus:border-accent/70 focus:ring-2 focus:ring-accent/10 ";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mb-2">
-      <div className="mb-1 mt-7 flex items-center gap-3 first:mt-0">
-        <p className="select-none text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">
+    <section className="mb-5">
+      <div className="mb-2 mt-6 flex items-center gap-3 first:mt-0">
+        <p className="select-none text-[10px] font-bold uppercase tracking-[0.16em] text-faint">
           {title}
         </p>
-        <span aria-hidden className="h-px min-w-6 flex-1 bg-line" />
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-line/70" />
       </div>
-      <div className="flex flex-col">{children}</div>
+      <div className="overflow-hidden rounded-2xl border border-line/70 bg-panel/55">{children}</div>
     </section>
   );
 }
@@ -252,18 +253,18 @@ function Row({
 }) {
   return (
     <div
-      className={`flex gap-3 rounded-md px-2 py-4 transition-colors hover:bg-elevated/50 ${
+      className={`flex gap-3 border-b border-line/50 px-4 py-3.5 last:border-b-0 ${
         stacked ? "flex-col" : "flex-col sm:flex-row sm:items-center sm:justify-between"
       }`}
     >
       <div className="min-w-0 max-w-xl">
-        <p className="text-[13px] font-medium text-ink">{title}</p>
+        <p className="text-[13.5px] font-semibold text-ink">{title}</p>
         {description && (
           <p className="mt-1 text-[11.5px] leading-[1.55] text-muted">{description}</p>
         )}
       </div>
       {children && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:ml-4">{children}</div>
       )}
     </div>
   );
@@ -333,15 +334,15 @@ function Segmented<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="flex shrink-0 overflow-hidden rounded-lg border border-line">
+    <div className="flex shrink-0 rounded-xl border border-line/70 bg-app p-0.5">
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
           onClick={() => onChange(option.id)}
-          className={`px-2.5 py-1 text-[11px] transition ${
+          className={`rounded-[9px] px-2.5 py-1.5 text-[11px] transition ${
             value === option.id
-              ? "bg-active text-ink"
+              ? "bg-accent text-on-accent shadow-sm"
               : "text-secondary hover:bg-panel"
           }`}
         >
@@ -365,7 +366,7 @@ function QuietButton({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-lg bg-app px-2.5 py-1 text-[11px] transition hover:bg-active ${
+      className={`rounded-xl border border-line/70 bg-app px-3 py-1.5 text-[11px] font-medium transition hover:border-accent/50 hover:bg-active ${
         danger ? "text-danger" : "text-secondary"
       }`}
     >
@@ -715,37 +716,38 @@ export default function SettingsPanel({
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-app">
-      <header className="safe-top flex items-center gap-2  px-3 pb-2">
+      <header className="safe-top flex items-center gap-3 border-b border-line/60 bg-app/95 pb-3 backdrop-blur-xl">
         {active && (
           <button
             type="button"
             onClick={() => setSection(null)}
             aria-label="Back to settings"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-panel text-secondary"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line/70 bg-panel text-secondary"
           >
             <IoChevronBack size={15} />
           </button>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-medium text-ink">
+          <h1 className="truncate text-[17px] font-semibold tracking-tight text-ink">
             {active ? t(active.labelKey) : t("app.settings")}
           </h1>
-          <p className="truncate text-[10.5px] text-faint">
+          <p className="mt-0.5 truncate text-[11px] text-faint">
             {active ? t(active.hintKey) : "Account, appearance, AI, agent and data"}
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="shrink-0 rounded-lg bg-transparent px-2 py-2 text-[12px] text-secondary"
+          aria-label="Close settings"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line/70 bg-panel text-secondary"
         >
-          <IoClose/>
+          <IoClose size={16}/>
         </button>
       </header>
 
-      <div className="scroll-area min-h-0 flex-1 overflow-y-auto">
+      <div className="scroll-area min-h-0 flex-1 overflow-y-auto pb-[max(env(safe-area-inset-bottom),0.75rem)]">
         {!active ? (
-          <div className="px-3 py-3 ">
+          <div className="mx-auto w-full max-w-3xl px-4 py-5">
             <input
               type="text"
               value={query}
@@ -753,10 +755,10 @@ export default function SettingsPanel({
               placeholder="Search settings"
               spellCheck={false}
               aria-label="Search settings"
-              className={inputClass}
+              className={`${inputClass} sticky top-0`}
             />
             {filtered.length === 0 && (
-              <p className="px-2 py-6 text-center text-[11.5px] text-muted">
+              <p className="rounded-2xl border border-line/70 bg-panel px-4 py-10 text-center text-[12px] text-muted">
                 No settings match “{query.trim()}”.
               </p>
             )}
@@ -764,23 +766,25 @@ export default function SettingsPanel({
               const items = filtered.filter((item) => item.group === group);
               if (items.length === 0) return null;
               return (
-                <div key={group}>
-                  <p className="px-2 pb-1 pt-3 text-[9px] font-semibold uppercase tracking-[0.08em] text-faint">
+                <section key={group} className="mt-6 first:mt-5">
+                  <p className="mb-2 px-1 text-[10px] font-bold uppercase tracking-[0.16em] text-faint">
                     {group}
                   </p>
-                  <div className="overflow-hidden rounded-xl">
+                  <div className="overflow-hidden rounded-2xl border border-line/70 bg-panel/55">
                     {items.map((item, index) => (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => setSection(item.id)}
-                        className={`flex w-full items-center gap-3 bg-panel/30 px-3 py-3 text-left transition active:bg-panel ${
-                          index > 0 ? "" : ""
+                        className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-elevated/60 active:bg-active ${
+                          index > 0 ? "border-t border-line/50" : ""
                         }`}
                       >
-                        <span className="shrink-0 text-muted">{item.icon}</span>
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-app text-secondary">
+                          {item.icon}
+                        </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] text-ink">{t(item.labelKey)}</span>
+                          <span className="block text-[13.5px] font-semibold text-ink">{t(item.labelKey)}</span>
                           <span className="block truncate text-[10.5px] text-faint">
                             {t(item.hintKey)}
                           </span>
@@ -791,12 +795,12 @@ export default function SettingsPanel({
                       </button>
                     ))}
                   </div>
-                </div>
+                </section>
               );
             })}
           </div>
         ) : (
-          <div className="px-3 py-3">
+          <div className="mx-auto w-full max-w-3xl px-4 py-5">
             {section === "account" && (
               <AccountSection
                 account={account}
@@ -1033,8 +1037,8 @@ export default function SettingsPanel({
                     </select>
                   </Row>
                   <Row title="Local models" description="Ollama and llama.cpp model browser.">
-                    <span className="rounded-full bg-app px-2 py-0.5 text-[9px] uppercase tracking-wide text-faint">
-                      Desktop only
+                    <span className="rounded-full bg-app px-2 py-0.5 text-[9px] uppercase tracking-wide">
+                      Locked to desktop
                     </span>
                   </Row>
                 </Group>
@@ -1502,6 +1506,36 @@ export default function SettingsPanel({
 
             {section === "connectors" && (
               <>
+                <Group title="Connector catalog">
+                  {CONNECTOR_PRESETS.map((preset) => (
+                    <Row
+                      key={preset.id}
+                      title={preset.name}
+                      description={`${preset.flow} · ${preset.notes}`}
+                    >
+                      <QuietButton
+                        onClick={() => {
+                          setConnectorDraft({
+                            name: preset.name,
+                            authUrl: preset.authUrl,
+                            tokenUrl: preset.tokenUrl,
+                            clientId: "",
+                            scopes: preset.scopes,
+                            baseUrl: preset.baseUrl,
+                            redirectUri: "",
+                          });
+                          setConnectorMsg(
+                            preset.flow === "PKCE"
+                              ? `${preset.name} preset loaded. Enter the public OAuth client ID.`
+                              : `${preset.name} preset loaded, but this flow may require a secure backend.`,
+                          );
+                        }}
+                      >
+                        Use preset
+                      </QuietButton>
+                    </Row>
+                  ))}
+                </Group>
                 <Group title="OAuth connectors">
                   {connectors.map((connector) => (
                     <div key={connector.id}>
