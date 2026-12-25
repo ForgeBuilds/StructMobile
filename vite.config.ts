@@ -20,6 +20,10 @@ const providerProxyPlugin = (): Plugin => {
           method?: string
           headers?: Record<string, string>
           body?: string
+          formData?: {
+            fields: Array<{ name: string; value: string }>
+            file?: { name: string; filename: string; type: string; base64: string }
+          }
         }
         if (!payload.url || !/^https?:\/\//i.test(payload.url)) {
           res.statusCode = 400
@@ -32,11 +36,24 @@ const providerProxyPlugin = (): Plugin => {
           res.end('Invalid upstream method')
           return
         }
-        const upstream = await fetch(payload.url, {
-          method,
-          headers: payload.headers,
-          body: method === 'GET' ? undefined : payload.body,
-        })
+        let body: string | FormData | undefined = method === 'GET' ? undefined : payload.body
+        const headers = { ...(payload.headers ?? {}) }
+        delete headers['content-type']
+        delete headers['Content-Type']
+        if (payload.formData) {
+          const form = new FormData()
+          for (const field of payload.formData.fields) form.append(field.name, field.value)
+          if (payload.formData.file) {
+            const file = payload.formData.file
+            form.append(
+              'file',
+              new Blob([Uint8Array.from(Buffer.from(file.base64, 'base64'))], { type: file.type }),
+              file.filename,
+            )
+          }
+          body = form
+        }
+        const upstream = await fetch(payload.url, { method, headers, body })
         res.statusCode = upstream.status
         res.statusMessage = upstream.statusText
         for (const name of ['content-type', 'retry-after', 'cache-control']) {

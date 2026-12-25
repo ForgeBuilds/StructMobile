@@ -124,6 +124,7 @@ pub fn run() {
             delete_state,
             device_info,
             llm::stream_chat,
+            llm::transcribe_audio,
             tools::clipboard_read,
             tools::clipboard_write,
             tools::notify,

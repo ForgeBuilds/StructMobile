@@ -92,6 +92,60 @@ pub struct StreamDone {
     pub usage: Option<UsagePayload>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscribeArgs {
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub key_optional: bool,
+    pub wav_bytes: Vec<u8>,
+}
+
+#[tauri::command]
+pub async fn transcribe_audio(args: TranscribeArgs) -> Result<String, String> {
+    let base = args.base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("Set an API base URL in Settings.".into());
+    }
+    let base = base.strip_suffix("/chat/completions").unwrap_or(base);
+    let url = format!("{}/audio/transcriptions", base.trim_end_matches('/'));
+    let file = reqwest::multipart::Part::bytes(args.wav_bytes)
+        .file_name("speech.wav")
+        .mime_str("audio/wav")
+        .map_err(|error| error.to_string())?;
+    let form = reqwest::multipart::Form::new()
+        .part("file", file)
+        .text("model", "whisper-1");
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let mut request = client.post(url).multipart(form);
+    if !args.key_optional && !args.api_key.trim().is_empty() {
+        request = request.bearer_auth(args.api_key.trim());
+    }
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "Transcription failed ({}): {}",
+            status.as_u16(),
+            text.chars().take(300).collect::<String>()
+        ));
+    }
+    let data: Value = serde_json::from_str(&text)
+        .map_err(|_| "The transcription response was not JSON.".to_string())?;
+    data.get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "The transcription was empty.".into())
+}
+
 /// Convert mobile history into OpenAI-compatible messages (attachments
 /// included as text or image parts).
 fn to_api_messages(history: &[HistoryMessage]) -> Vec<Value> {
@@ -241,7 +295,7 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
         if status.is_success() {
             break response;
         }
-        let retryable = status.as_u16() == 429 || status.is_server_error();
+        let retryable = status.as_u16() == 429 || matches!(status.as_u16(), 502 | 503 | 504);
         if retryable && attempt < 2 {
             let wait = response
                 .headers()
@@ -249,7 +303,7 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(2 * (u64::from(attempt) + 1))
-                .min(20);
+                .min(5);
             attempt += 1;
             let _ = app.emit(
                 "llm:retry",
@@ -264,15 +318,26 @@ pub async fn stream_chat(app: AppHandle, args: StreamChatArgs) -> Result<StreamD
             continue;
         }
         let detail = response.text().await.unwrap_or_default();
+        let media_hint = if args.history.iter().any(|message| {
+            message
+                .attachments
+                .iter()
+                .any(|attachment| attachment.kind == "image" || attachment.kind == "video")
+        }) {
+            " This request included image/video data. The selected model or provider endpoint may not support vision, or it rejected the image payload."
+        } else {
+            ""
+        };
         return Err(format!(
-            "API error ({}): {} {}",
+            "API error ({}): {} {}{}",
             status.as_u16(),
             detail.chars().take(500).collect::<String>(),
             if retryable {
                 "(the provider kept rate-limiting; try again or switch providers)"
             } else {
                 ""
-            }
+            },
+            media_hint
         ));
     };
 

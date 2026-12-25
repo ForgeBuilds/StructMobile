@@ -215,7 +215,7 @@ function TokenUsageChart({
         <span className="tabular-nums">{formatTokens(weekTotal)}</span>
       </div>
       {empty ? (
-        <p className="py-10 text-center text-[10.5px] text-faint">{emptyLabel}</p>
+        <p className="py-10 text-center text-[10.5px]">{emptyLabel}</p>
       ) : (
         <CanvasJSChart options={options} containerProps={{ width: "100%", height: "210px" }} />
       )}
@@ -230,7 +230,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mb-5">
       <div className="mb-2 mt-6 flex items-center gap-3 first:mt-0">
-        <p className="select-none text-[10px] font-bold uppercase tracking-[0.16em] text-faint">
+        <p className="select-none text-[10px] font-bold uppercase tracking-[0.16em]">
           {title}
         </p>
         <span aria-hidden className="h-px min-w-6 flex-1 bg-line/70" />
@@ -260,7 +260,7 @@ function Row({
       <div className="min-w-0 max-w-xl">
         <p className="text-[13.5px] font-semibold text-ink">{title}</p>
         {description && (
-          <p className="mt-1 text-[11.5px] leading-[1.55] text-muted">{description}</p>
+          <p className="mt-1 text-[12px] leading-[1.55] text-secondary">{description}</p>
         )}
       </div>
       {children && (
@@ -642,7 +642,7 @@ export default function SettingsPanel({
       onSettingsChange({ apiKey: value });
       setKeyState("stored");
       setKeyDraft("");
-      setKeyMsg("Key saved to your account.");
+      setKeyMsg("Key saved");
     } catch (error) {
       setKeyMsg(error instanceof Error ? error.message : String(error));
     } finally {
@@ -657,7 +657,7 @@ export default function SettingsPanel({
       await removeRemoteKey(toDesktopProvider(settings.providerId));
       onSettingsChange({ apiKey: "" });
       setKeyState("none");
-      setKeyMsg("Key removed from your account.");
+      setKeyMsg("Key deleted");
     } catch (error) {
       setKeyMsg(error instanceof Error ? error.message : String(error));
     } finally {
@@ -716,13 +716,13 @@ export default function SettingsPanel({
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-app">
-      <header className="safe-top flex items-center gap-3 border-b border-line/60 bg-app/95 pb-3 backdrop-blur-xl">
+      <header className="safe-top flex items-center gap-]\-app/95 pb-3 backdrop-blur-xl">
         {active && (
           <button
             type="button"
             onClick={() => setSection(null)}
             aria-label="Back to settings"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line/70 bg-panel text-secondary"
+            className="flex h-9 w-9 py-2 px-1 mx-3 shrink-0 items-center justify-center rounded-xl border border-line/70 bg-panel text-secondary"
           >
             <IoChevronBack size={15} />
           </button>
@@ -731,7 +731,7 @@ export default function SettingsPanel({
           <h1 className="truncate text-[17px] font-semibold tracking-tight text-ink">
             {active ? t(active.labelKey) : t("app.settings")}
           </h1>
-          <p className="mt-0.5 truncate text-[11px] text-faint">
+          <p className="mt-0.5 truncate text-[11px]">
             {active ? t(active.hintKey) : "Account, appearance, AI, agent and data"}
           </p>
         </div>
@@ -739,7 +739,7 @@ export default function SettingsPanel({
           type="button"
           onClick={onClose}
           aria-label="Close settings"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line/70 bg-panel text-secondary"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-panel text-secondary"
         >
           <IoClose size={16}/>
         </button>
@@ -758,8 +758,8 @@ export default function SettingsPanel({
               className={`${inputClass} sticky top-0`}
             />
             {filtered.length === 0 && (
-              <p className="rounded-2xl border border-line/70 bg-panel px-4 py-10 text-center text-[12px] text-muted">
-                No settings match “{query.trim()}”.
+              <p className="rounded-2xl  bg-panel px-4 py-10 text-center text-[12px]">
+                No matches found for “{query.trim()}”.
               </p>
             )}
             {GROUPS.map((group) => {
@@ -767,7 +767,7 @@ export default function SettingsPanel({
               if (items.length === 0) return null;
               return (
                 <section key={group} className="mt-6 first:mt-5">
-                  <p className="mb-2 px-1 text-[10px] font-bold uppercase tracking-[0.16em] text-faint">
+                  <p className="mb-2 px-1 text-[10px] font-bold uppercase tracking-[0.16em]">
                     {group}
                   </p>
                   <div className="overflow-hidden rounded-2xl border border-line/70 bg-panel/55">
@@ -785,11 +785,11 @@ export default function SettingsPanel({
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-[13.5px] font-semibold text-ink">{t(item.labelKey)}</span>
-                          <span className="block truncate text-[10.5px] text-faint">
+                          <span className="block truncate text-[10.5px]">
                             {t(item.hintKey)}
                           </span>
                         </span>
-                        <span aria-hidden className="shrink-0 text-[12px] text-faint">
+                        <span aria-hidden className="shrink-0 text-[12px]">
                           <IoChevronForward size={12} />
                         </span>
                       </button>
@@ -951,7 +951,7 @@ export default function SettingsPanel({
                       ))}
                     </select>
                   </Row>
-                  <p className="px-2 pb-3 text-[10px] leading-4 text-faint">
+                  <p className="px-2 pb-5 py-3 text-[10px] leading-4">
                     {language === "English"
                       ? "English is the source language."
                       : `${Math.round(languageCoverage(language) * 100)}% translated · missing strings fall back to English.`}
@@ -1161,8 +1161,8 @@ export default function SettingsPanel({
                       </Row>
                     ))}
                 </Group>
-                <p className="px-1 pb-4 text-[10px] leading-4 text-faint">
-                  Pointing at a local server? Use http://127.0.0.1:PORT/v1 on the same machine,
+                <p className="px-1 pb-4 text-[10px] leading-4 ">
+                  Pointing at a local server?<br></br> Use http://127.0.0.1:PORT/v1 on the same machine,
                   or your computer’s LAN address (e.g. http://192.168.1.20:11434/v1) from a phone.
                 </p>
                 <Group title="Behavior">
@@ -1851,14 +1851,14 @@ export default function SettingsPanel({
                   <img src={appIcon} alt="" className="h-11 w-11 rounded-xl object-contain" />
                   <div className="min-w-0">
                     <p className="text-[14px] font-medium text-ink">Struct Mobile</p>
-                    <p className="text-[11px] text-faint">v0.1.0 · React + Tauri 2</p>
+                    <p className="text-[11px] text-faint">v1.0.0 · React + Tauri 2</p>
                   </div>
                 </div>
-                <Group title="Build">
+                {/* <Group title="Build">
                   <Row title="Frontend" description="React 19 · Vite · Tailwind CSS 4" />
                   <Row title="Shell" description="Tauri 2 (Rust) for Android, iOS, macOS, Windows and Linux" />
                   <Row title="Composer UI" description="Shared with the Struct desktop app" />
-                </Group>
+                </Group> */}
                 <Group title="Links">
                   {[
                     ["GitHub repository", "https://github.com/f-ai-labs/StructMobile"],

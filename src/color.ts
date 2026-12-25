@@ -66,7 +66,7 @@ export function isDarkColor(hex: string): boolean {
 }
 
 const DARK_INK = { primary: "#ededed", secondary: "#b4b4b4", muted: "#8a8a8a", faint: "#6b6b6b" };
-const LIGHT_INK = { primary: "#191919", secondary: "#4d4d4d", muted: "#707070", faint: "#8c8c8c" };
+const LIGHT_INK = { primary: "#191919", secondary: "#4d4d4d", muted: "#707070", faint: "#626262" };
 
 /** Nudge ink away from the background until it meets a contrast target. */
 function ensureContrast(ink: string, bg: string, target: number): string {
@@ -107,7 +107,7 @@ export function derivePalette(base: string): Palette {
     ink: ensureContrast(ink.primary, color, 7),
     secondary: ensureContrast(ink.secondary, color, 4.5),
     muted: ensureContrast(ink.muted, color, 4.5),
-    faint: ensureContrast(ink.faint, color, 3),
+    faint: ensureContrast(ink.faint, color, 4.5),
     border: dark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)",
     borderStrong: dark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.18)",
     isDark: dark,

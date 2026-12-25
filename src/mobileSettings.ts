@@ -25,7 +25,7 @@ export interface MobileUiSettings {
 export const DEFAULT_UI_SETTINGS: MobileUiSettings = {
   themeMode: "system",
   accent: "#4c8dff",
-  uiFont: "system",
+  uiFont: "mono",
   reduceMotion: false,
   performanceMode: false,
   customBackground: null,

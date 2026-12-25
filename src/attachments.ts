@@ -5,13 +5,32 @@ const TEXT_EXT =
 const MAX_TEXT = 20_000;
 const MAX_PDF_PAGES = 30;
 
-function readDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
+async function readDataUrl(file: File): Promise<string> {
+  const original = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(reader.error ?? new Error("Could not read the file."));
     reader.readAsDataURL(file);
   });
+  if (file.size <= 2 * 1024 * 1024) return original;
+  return resizeImage(original, file.type || "image/jpeg");
+}
+
+async function resizeImage(dataUrl: string, mime: string): Promise<string> {
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+  const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return dataUrl;
+  context.drawImage(image, 0, 0, width, height);
+  const outputType = mime === "image/png" ? "image/png" : "image/jpeg";
+  return canvas.toDataURL(outputType, 0.82);
 }
 
 async function pdfText(file: File): Promise<string> {

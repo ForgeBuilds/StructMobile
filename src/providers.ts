@@ -222,6 +222,37 @@ export async function providerFetch(url: string, init: RequestInit = {}): Promis
   if (isTauri() || typeof window === "undefined") return fetch(url, init);
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
+  const formBody = init.body instanceof FormData ? init.body : null;
+  let formData:
+    | {
+        fields: Array<{ name: string; value: string }>;
+        file?: { name: string; filename: string; type: string; base64: string };
+      }
+    | undefined;
+  if (formBody) {
+    const fields: Array<{ name: string; value: string }> = [];
+    for (const [name, value] of formBody.entries()) {
+      if (typeof value === "string") fields.push({ name, value });
+    }
+    const fileEntry = formBody.get("file");
+    if (fileEntry instanceof Blob) {
+      const bytes = new Uint8Array(await fileEntry.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const filename = fileEntry instanceof File ? fileEntry.name : "upload";
+      formData = {
+        fields,
+        file: {
+          name: "file",
+          filename,
+          type: fileEntry.type || "application/octet-stream",
+          base64: btoa(binary),
+        },
+      };
+    }
+  }
   const body = typeof init.body === "string" ? init.body : "";
   try {
     const response = await fetch("/__struct_provider", {
@@ -232,6 +263,7 @@ export async function providerFetch(url: string, init: RequestInit = {}): Promis
         method,
         headers: Object.fromEntries(headers.entries()),
         body,
+        formData,
       }),
       signal: init.signal ?? undefined,
     });
@@ -298,12 +330,16 @@ export async function streamChat(opts: {
   // Same policy as the Rust path: back off on rate limits / server errors.
   for (
     let attempt = 0;
-    attempt < 2 && (response.status === 429 || response.status >= 500);
+    attempt < 2 &&
+    (response.status === 429 ||
+      response.status === 502 ||
+      response.status === 503 ||
+      response.status === 504);
     attempt += 1
   ) {
     const retryAfter = Number(response.headers.get("retry-after"));
     const waitSeconds = Math.min(
-      20,
+      5,
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 2 * (attempt + 1),
     );
     await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
@@ -312,8 +348,16 @@ export async function streamChat(opts: {
 
   if (!response.ok || !response.body) {
     const detail = await response.text().catch(() => "");
+    const hadMedia = opts.messages.some((message) =>
+      (message.attachments ?? []).some(
+        (attachment) => attachment.kind === "image" || attachment.kind === "video",
+      ),
+    );
     throw new Error(
-      `API error (${response.status}): ${detail.trim().slice(0, 500) || response.statusText}`,
+      `API error (${response.status}): ${detail.trim().slice(0, 500) || response.statusText}` +
+        (hadMedia && response.status >= 500
+          ? " This request included image/video data. The selected model or provider endpoint may not support vision, or it rejected the image payload."
+          : ""),
     );
   }
 
@@ -397,7 +441,18 @@ export async function streamChat(opts: {
 
 /** Transcribe a recorded clip with the provider's Whisper-compatible endpoint. */
 export async function transcribeAudio(blob: Blob, settings: ProviderSettings): Promise<string> {
-  const base = settings.baseUrl.trim().replace(/\/+$/, "");
+  if (isTauri()) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return invoke<string>("transcribe_audio", {
+      args: {
+        baseUrl: settings.baseUrl,
+        apiKey: settings.apiKey,
+        keyOptional: settings.keyOptional,
+        wavBytes: Array.from(bytes),
+      },
+    });
+  }
+  const base = settings.baseUrl.trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
   if (!base) throw new Error("Set an API base URL in Settings.");
   const headers: Record<string, string> = {};
   if (settings.apiKey.trim() && !settings.keyOptional) {
@@ -405,8 +460,8 @@ export async function transcribeAudio(blob: Blob, settings: ProviderSettings): P
   }
   const form = new FormData();
   form.append("file", blob, "speech.wav");
-  form.append("model", "whisper-1");
-  const response = await fetch(`${base}/audio/transcriptions`, {
+  form.append("model", settings.providerId === "openai" ? "whisper-1" : "whisper-1");
+  const response = await providerFetch(`${base}/audio/transcriptions`, {
     method: "POST",
     headers,
     body: form,
